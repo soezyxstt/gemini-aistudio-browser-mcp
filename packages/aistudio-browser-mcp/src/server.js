@@ -58,7 +58,7 @@ function format(r, saved) {
   if (r.status === "hidden") meta.push("note: the result cannot be read because the browser window is minimized or covered. Ask the user to show it, then call aistudio_download or aistudio_get_response; do not resend");
   if (r.status === "generating") {
     meta.push("note: not finished; call aistudio_get_response or aistudio_download, do not resend");
-    if (!r.visible) meta.push("note: tab tersembunyi; menampilkannya dapat memperlancar proses");
+    if (!r.visible) meta.push("note: the tab is hidden; showing it can help it finish");
   }
   return text(`${meta.join("\n")}${r.text ? `\n\n${r.text}` : ""}`, r.status === "failed" || !!saved?.length && saved.every((s) => s.error));
 }
@@ -97,7 +97,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   async function useAccount(n) {
     if (n === undefined || n === account) return;
     if ([...tabs.keys()].some((name) => bridge.channel(name).connected)) {
-      const stuck = (await closeTabs(tabs.keys())).filter((r) => r.error && !/satu-satunya tab/.test(r.error));
+      const stuck = (await closeTabs(tabs.keys())).filter((r) => r.error && !/only tab in that window/.test(r.error));
       if (stuck.length) throw new Error(`The account was not switched. ${stuck.map((r) => `${r.name}: ${r.error}`).join(" ")}`);
     }
     account = n;
@@ -163,7 +163,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   }
 
   async function versionNote() {
-    const v = await main.call("version").catch(() => "lama");
+    const v = await main.call("version").catch(() => "unknown");
     return v === VERSION ? "" : `Extension version ${v}, server version ${VERSION}. Reload the extension in chrome://extensions, then reload the tab of AI Studio.`;
   }
 
@@ -248,7 +248,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   tool("aistudio_set_settings", "Change run settings of the open page and verify them by reading back. Does not run anything.",
     { settings: SETTINGS, tab: TAB },
     async ({ settings, tab }) => {
-      if (!Object.keys(settings).length) return text("Isi settings.", true);
+      if (!Object.keys(settings).length) return text("Set at least one setting.", true);
       return text(`settings: ${JSON.stringify(await (await useTab(tab)).setSettings(settings))}`);
     });
 
@@ -335,7 +335,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
       })));
 
   tool("aistudio_voice_guide",
-    "Short guide (Indonesian) to voices and their character, expression tags per model, style, pace, pauses, two speakers, and examples, with sources. Works without a connection.",
+    "Short guide to voices and their character, expression tags per model, style, pace, pauses, two speakers, and examples, with sources. Works without a connection.",
     { topic: z.enum(TOPICS).optional().describe("Leave empty for everything") },
     async ({ topic }) => text(guide(topic)), true);
 

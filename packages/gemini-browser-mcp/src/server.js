@@ -52,7 +52,7 @@ function format(r) {
   }
   if (r.status === "generating") {
     meta.push("note: the response is not finished; call gemini_get_response, do not resend the prompt");
-    if (!r.visible) meta.push("note: tab Gemini tersembunyi; menampilkannya dapat memperlancar proses");
+    if (!r.visible) meta.push("note: the Gemini tab is hidden; showing it can help it finish");
   }
   return text(`${meta.join("\n")}\n\n${r.text}`);
 }
@@ -91,7 +91,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   async function useAccount(n) {
     if (n === undefined || n === account) return;
     if ([...tabs.keys()].some((name) => bridge.channel(name).connected)) {
-      const stuck = (await closeTabs(tabs.keys())).filter((r) => r.error && !/satu-satunya tab/.test(r.error));
+      const stuck = (await closeTabs(tabs.keys())).filter((r) => r.error && !/only tab in that window/.test(r.error));
       if (stuck.length) throw new Error(`The account was not switched. ${stuck.map((r) => `${r.name}: ${r.error}`).join(" ")}`);
     }
     account = n;
@@ -159,7 +159,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   }
 
   async function versionNote() {
-    const v = await main.call("version").catch(() => "lama");
+    const v = await main.call("version").catch(() => "unknown");
     return v === VERSION ? "" : `Extension version ${v}, server version ${VERSION}. Reload the extension in chrome://extensions, then reload the tab of Gemini.`;
   }
 
@@ -308,7 +308,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
       },
     },
     guard(async ({ model, thinking_level, tab }) => {
-      if (!model && !thinking_level) return text("Isi model atau thinking_level.", true);
+      if (!model && !thinking_level) return text("Set model or thinking_level.", true);
       return text(`model: ${await (await useTab(tab)).setModel({ model, thinkingLevel: thinking_level })}`);
     }),
   );

@@ -122,7 +122,7 @@ const native = {
     return { id: d.id };
   },
   async downloadSeen({ since }) {
-    return (await recent(since)).map((d) => `${origin(d.finalUrl || d.url)} (perujuk ${origin(d.referrer)}, ${d.state})`);
+    return (await recent(since)).map((d) => `${origin(d.finalUrl || d.url)} (referrer ${origin(d.referrer)}, ${d.state})`);
   },
   async downloadState({ id }) {
     const d = (await chrome.downloads.search({ id }))[0] ?? seen.get(id);

@@ -27,7 +27,7 @@ export class Channel {
     // Koneksi terbaru menang, supaya koneksi ulang tidak tertahan soket lama.
     const old = this.#socket;
     this.#socket = ws;
-    this.#rejectAll("Tab AI Studio digantikan oleh koneksi baru.");
+    this.#rejectAll("The AI Studio tab was replaced by a new connection.");
     old?.close(4000, "replaced");
 
     ws.on("error", () => {});
@@ -67,7 +67,7 @@ export class Channel {
     if (!ws) return;
     ws.close(4000, "replaced");
     this.#socket = null;
-    this.#rejectAll("Tab diganti.");
+    this.#rejectAll("The tab was replaced.");
   }
 
   waitForConnection(ms) {

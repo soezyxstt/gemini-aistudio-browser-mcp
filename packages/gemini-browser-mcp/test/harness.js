@@ -40,7 +40,7 @@ b = 2
 </code></pre></code-block>
 <table><tr><th>x</th><th>y</th></tr><tr><td>1</td><td>2</td></tr></table><p>Rumus <span class="math-inline" data-math="E=mc^2">zz</span></p>`;
 
-function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, idOnDraft = false, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1 } = {}) {
+function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, idOnDraft = false, onlyTab = false, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1 } = {}) {
   const dom = new JSDOM(
     `<a href="/app">New chat</a><conversations-list></conversations-list><a class="mavatar-footer-left" aria-label="Akun: Uji (${/\/u\/1\//.test(url) ? "dua" : "uji"}@example.com)"></a><temp-chat-button><button></button></temp-chat-button><div id="temp"></div><div id="log"></div><div id="mode"></div><input-area-v2><div id="files"></div><div id="tool"></div><input-companion></input-companion><div class="simplified-input-menu-container"><button aria-expanded="false">+</button></div><rich-textarea><div contenteditable="true"></div></rich-textarea>
      <button data-test-id="bard-mode-menu-button">Neon High</button>
@@ -328,7 +328,7 @@ if (artifacts) addArtifacts(r);
           if (id === tabId) for (const fn of front.waiting.splice(0)) fn();
         },
         get: async () => ({ windowId: 1, active: front.active === tabId }),
-        query: async ({ active }) => (active ? [{ id: front.active }] : [{ id: 1 }, { id: 2 }]),
+        query: async ({ active }) => (active ? [{ id: front.active }] : onlyTab ? [{ id: 1 }] : [{ id: 1 }, { id: 2 }]),
         remove: async (id) => { if (id === tabId) { closed.yes = true; onRemoved.fire(id); } else tabs.at(-1).open = false; },
         sendMessage: async (_, msg) => (msg.read === "usage" ? readUsagePage(msg) : { ready: true, chats: [{ id: "lama1", title: `hasil ${msg.query}`, date: "4w" }] }),
       },

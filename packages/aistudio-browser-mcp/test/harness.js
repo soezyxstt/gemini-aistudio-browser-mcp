@@ -425,7 +425,7 @@ function createBrowser(o) {
         b.active = id;
         b.shown.push(id);
         if (id !== 99) for (const fn of b.waiting.splice(0)) fn();
-      }, get: async (id) => ({ id, windowId: 1, active: b.active === id }), query: async ({ active }) => (active ? [{ id: b.active }] : [{ id: 99 }, ...b.tabs]),
+      }, get: async (id) => ({ id, windowId: 1, active: b.active === id }), query: async ({ active }) => (active ? [{ id: b.active }] : o.onlyTab ? b.tabs.slice(-1) : [{ id: 99 }, ...b.tabs]),
       remove: async (id) => { b.closed.push(id); onRemoved.fire(id); } },
       windows: { update: async () => {} },
       downloads: {

@@ -165,3 +165,9 @@ test("chat ID that appears while the next prompt is typed still belongs to the s
   assert.match((await c.call("gemini_ask", { prompt: "b" })).text, /status: complete/);
   assert.match((await c.call("gemini_read_chat")).text, /\[user\]\nb/);
 });
+
+test("switching accounts works when ours is the only tab in the window", async (t) => {
+  const c = await ready(t, { onlyTab: true });
+  const r = await c.call("open_gemini_browser_connection", { account: "dua@example.com" });
+  assert.match(r.text, /account: dua@example\.com/);
+});
