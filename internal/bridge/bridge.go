@@ -108,6 +108,10 @@ type answer struct {
 
 type call struct{ done chan answer }
 
+// outbox holds commands on their way to one connection. A command that is given up on may
+// stay in it, so it has room for far more than the tabs can have open at once.
+const outbox = 256
+
 // Channel is the connection to one browser tab. Each tab has its own token.
 type Channel struct {
 	Token  string
@@ -115,6 +119,7 @@ type Channel struct {
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
+	out     chan []byte // written to conn in order
 	nextID  int64
 	pending map[int64]*call
 	waiting []chan struct{}
@@ -131,7 +136,10 @@ func (c *Channel) Connected() bool {
 func (c *Channel) serve(ws *websocket.Conn) {
 	c.mu.Lock()
 	old := c.conn
-	c.conn = ws
+	c.conn, c.out = ws, make(chan []byte, outbox)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go send(ctx, ws, c.out)
 	c.rejectAll("The " + c.bridge.product + " tab was replaced by a new connection.")
 	for _, w := range c.waiting {
 		close(w)
@@ -171,6 +179,19 @@ func (c *Channel) serve(ws *websocket.Conn) {
 	if c.conn == ws {
 		c.conn = nil
 		c.rejectAll("The " + c.bridge.product + " tab disconnected.")
+	}
+}
+
+func send(ctx context.Context, ws *websocket.Conn, out <-chan []byte) {
+	for {
+		select {
+		case data := <-out:
+			if ws.Write(ctx, websocket.MessageText, data) != nil {
+				return
+			}
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -226,8 +247,7 @@ func (c *Channel) Call(method string, params js.P, timeout ...time.Duration) js.
 		params = js.P{}
 	}
 	c.mu.Lock()
-	ws := c.conn
-	if ws == nil {
+	if c.conn == nil {
 		c.mu.Unlock()
 		js.Fail("%s is not connected. Call %s first.", c.bridge.product, c.bridge.open)
 	}
@@ -235,13 +255,15 @@ func (c *Channel) Call(method string, params js.P, timeout ...time.Duration) js.
 	id := c.nextID
 	p := &call{done: make(chan answer, 1)}
 	c.pending[id] = p
+	// Queued before the loop is released, so that commands arrive in the order of the calls.
+	select {
+	case c.out <- []byte(js.JSON(js.P{"id": float64(id), "method": method, "params": params})):
+	default: // the connection is stuck; the call below times out
+	}
 	c.mu.Unlock()
 
 	var a answer
 	js.Await(func() {
-		data := []byte(js.JSON(js.P{"id": float64(id), "method": method, "params": params}))
-		// Not awaited: a stuck write must not outlive the timeout, and cancelling one would close the tab's connection.
-		go func() { _ = ws.Write(context.Background(), websocket.MessageText, data) }()
 		timer := time.NewTimer(limit)
 		defer timer.Stop()
 		select {
