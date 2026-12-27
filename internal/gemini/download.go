@@ -66,7 +66,7 @@ func (g *Gemini) download(kinds []string, format, outputDir string, wait time.Du
 }
 
 func (g *Gemini) downloadOne(t target, format string, progress mcp.Progress) string {
-	since := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	since := hub.Since()
 	at := js.P{"index": t.index}
 	viaMenu := t.kind == "video" && g.call("downloadMenu", nil).Truthy()
 	start := js.V{X: js.NewObj("action", "clicked")}

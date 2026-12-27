@@ -30,19 +30,14 @@ func TestQueueKeepsOrder(t *testing.T) {
 	var q Queue
 	var got []int
 	done := make(chan struct{})
-	Enter(func() {
-		for i := range 5 {
-			started := make(chan struct{})
-			go Enter(func() {
-				close(started)
-				q.Run(func() { Sleep(1e6); got = append(got, i) })
-				if i == 4 {
-					close(done)
-				}
-			})
-			Await(func() { <-started })
-		}
-	})
+	for i := range 50 {
+		Go(func() {
+			q.Run(func() { Sleep(1e5); got = append(got, i) })
+			if i == 49 {
+				close(done)
+			}
+		})
+	}
 	<-done
 	for i, x := range got {
 		if i != x {

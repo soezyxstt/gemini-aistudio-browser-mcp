@@ -107,7 +107,8 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
   });
 
   function startDownload(name, url = blobUrl, extra = {}) {
-    const d = { id: ++downloadNo, url, finalUrl: url, referrer: "", startTime: new Date().toISOString(),
+    const d = { id: ++downloadNo, url, finalUrl: url, referrer: "", startTime: new Date(Date.now() - 100).toISOString(), // jam browser bisa tertinggal
+     
       state: "in_progress", filename: saveFile(name), bytesReceived: 3, danger: "safe", ...extra };
     if (!forgetsDownloads) downloads.push(d);
     onCreated.fire({ ...d, filename: "" });

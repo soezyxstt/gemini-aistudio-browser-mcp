@@ -717,7 +717,8 @@ export class Gemini {
   }
 
   async #downloadOne({ kind, index }, format, onProgress) {
-    const since = new Date().toISOString();
+    // The browser stamps downloads with its own clock, which can run some milliseconds behind.
+    const since = new Date(Date.now() - 250).toISOString();
     let viaMenu = kind === "video" && (await this.#call("downloadMenu"));
     let start = viaMenu ? { action: "clicked" } : await this.#call("downloadStart", { index });
     if (start.action === "opened") {

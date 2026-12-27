@@ -10,7 +10,51 @@ import (
 // The Node server is single-threaded: state only changes at an await. Tool calls here
 // hold this lock while they run and release it only while they wait, which gives the
 // same guarantee without a lock around every field.
-var loop sync.Mutex
+var loop turns
+
+// turns is a lock that is handed over in the order it was asked for, like the event queue.
+type turns struct {
+	mu      sync.Mutex
+	taken   bool
+	waiting []chan struct{}
+}
+
+// ask takes a place in the line. The lock is held once the channel is closed.
+func (t *turns) ask() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	turn := make(chan struct{})
+	if t.taken {
+		t.waiting = append(t.waiting, turn)
+	} else {
+		t.taken = true
+		close(turn)
+	}
+	return turn
+}
+
+func (t *turns) Lock() { <-t.ask() }
+
+func (t *turns) Unlock() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.waiting) == 0 {
+		t.taken = false
+		return
+	}
+	close(t.waiting[0])
+	t.waiting = t.waiting[1:]
+}
+
+// Go runs fn on the loop in the background. Functions start in the order of the Go calls.
+func Go(fn func()) {
+	turn := loop.ask()
+	go func() {
+		<-turn
+		defer loop.Unlock()
+		fn()
+	}()
+}
 
 // Enter runs fn on the loop.
 func Enter(fn func()) {

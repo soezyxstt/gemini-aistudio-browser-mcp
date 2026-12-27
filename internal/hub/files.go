@@ -183,6 +183,12 @@ func OutputDir(dir string) {
 	}
 }
 
+// Since is the time from which a new download counts as ours. The browser stamps downloads
+// with its own clock, which can run some milliseconds behind.
+func Since() string {
+	return time.Now().Add(-250 * time.Millisecond).UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
 func RequireAbsolute(dir string) {
 	if dir != "" && !filepath.IsAbs(dir) {
 		js.Fail("output_dir must be an absolute path.")

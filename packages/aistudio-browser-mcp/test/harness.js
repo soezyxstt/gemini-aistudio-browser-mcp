@@ -390,7 +390,8 @@ function createBrowser(o) {
   b.startDownload = (name, url = `blob:${ORIGIN}/x`, extra = {}) => {
     if (o.oneDownload && b.started) return null; // browser menahan unduhan otomatis berikutnya
     b.started = true;
-    const d = { id: ++downloadNo, url, finalUrl: url, referrer: "", startTime: new Date().toISOString(),
+    const d = { id: ++downloadNo, url, finalUrl: url, referrer: "", startTime: new Date(Date.now() - 100).toISOString(), // jam browser bisa tertinggal
+     
       state: "in_progress", filename: o.saveFile(name), bytesReceived: 3, danger: "safe", ...extra };
     if (!o.forgetsDownloads) downloads.push(d);
     onCreated.fire({ ...d, filename: "" });

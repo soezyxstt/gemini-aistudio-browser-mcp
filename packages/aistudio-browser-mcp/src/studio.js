@@ -974,7 +974,8 @@ export class Studio {
   }
 
   async #downloadOne({ kind, index, viaButton }, format, onProgress) {
-    const since = new Date().toISOString();
+    // The browser stamps downloads with its own clock, which can run some milliseconds behind.
+    const since = new Date(Date.now() - 250).toISOString();
     const start = await this.#call("downloadStart", { index, format, viaButton });
     if (start.action === "none") throw new Error(`Download button for ${kind} not found.`);
 

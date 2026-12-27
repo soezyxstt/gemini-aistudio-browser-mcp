@@ -170,7 +170,7 @@ func (s *Studio) downloadAudio(t target, format string, progress mcp.Progress) (
 }
 
 func (s *Studio) downloadOne(t target, viaButton bool, format string, progress mcp.Progress) string {
-	since := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	since := hub.Since()
 	params := js.P{"index": t.index, "format": js.Or(format)}
 	if t.kind == "audio" {
 		params["viaButton"] = viaButton

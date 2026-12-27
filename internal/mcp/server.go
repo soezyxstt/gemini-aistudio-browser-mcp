@@ -103,7 +103,7 @@ func (s *Server) receive(msg js.V) {
 		s.mu.Lock()
 		s.cancelled[key] = false
 		s.mu.Unlock()
-		go func() {
+		js.Go(func() { // calls start in the order in which they arrived
 			r := s.run(params)
 			s.mu.Lock()
 			dropped := s.cancelled[key]
@@ -116,7 +116,7 @@ func (s *Server) receive(msg js.V) {
 				"content", []any{js.NewObj("type", "text", "text", r.Text)},
 				"isError", r.IsError,
 			))
-		}()
+		})
 	default:
 		s.send(js.NewObj("jsonrpc", "2.0", "id", id, "error", js.NewObj("code", -32601, "message", "Method not found")))
 	}
@@ -143,11 +143,9 @@ func (s *Server) run(params js.V) (r Result) {
 	if len(bad) > 0 {
 		return Invalid(name, strings.Join(bad, "\n"))
 	}
-	js.Enter(func() {
-		if err := js.Try(func() { r = handler(js.V{X: args}, s.progress(params)) }); err != nil {
-			r = Error(err.Error())
-		}
-	})
+	if err := js.Try(func() { r = handler(js.V{X: args}, s.progress(params)) }); err != nil {
+		return Error(err.Error())
+	}
 	return r
 }
 
