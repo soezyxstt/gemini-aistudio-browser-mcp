@@ -1,0 +1,33 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # The slow audio and download tests run as their own job; the skip pattern is its exact complement.
+        suite:
+          - { package: gemini-browser-mcp, args: "" }
+          - { package: aistudio-browser-mcp, args: "--test-name-pattern=/audio|pemutar|unduhan/i" }
+          - { package: aistudio-browser-mcp, args: "--test-skip-pattern=/audio|pemutar|unduhan/i" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/${{ matrix.suite.package }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/*/package-lock.json
+      - run: npm ci
+      - run: node --test ${{ matrix.suite.args && format('"{0}"', matrix.suite.args) || '' }} test/*.test.js
+        shell: bash

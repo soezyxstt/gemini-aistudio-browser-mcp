@@ -1,0 +1,177 @@
+// Memegang WebSocket ke server lokal. Dilakukan di sini, bukan di halaman,
+// agar tidak terkena CSP dan pembatasan akses jaringan lokal milik situs.
+const SITE = "https://aistudio.google.com";
+const sessions = new Map(); // tabId -> { ws, port }
+const key = (tabId) => `tab:${tabId}`;
+
+function badge(tabId, on) {
+  chrome.action?.setBadgeText({ tabId, text: on ? "ON" : "" }).catch(() => {});
+}
+
+// Unduhan dimulai oleh tombol AI Studio sendiri; di sini hanya dikenali dan dipantau.
+const claimed = new Set();
+// Sebagian browser (misalnya Helium) menghapus unduhan yang selesai dari daftarnya,
+// jadi tiap unduhan dicatat sejak dibuat dan tidak hanya dicari lewat search().
+const seen = new Map();
+chrome.downloads.onCreated.addListener((d) => {
+  seen.set(d.id, { ...d });
+  if (seen.size > 50) seen.delete(seen.keys().next().value);
+});
+chrome.downloads.onChanged.addListener((c) => {
+  const d = seen.get(c.id);
+  if (!d) return;
+  for (const [k, v] of Object.entries(c)) if (k !== "id" && v?.current !== undefined) d[k] = v.current;
+  if (c.fileSize?.current > 0) d.bytesReceived = c.fileSize.current;
+});
+async function recent(since) {
+  const all = new Map([...seen.values()].filter((d) => Date.parse(d.startTime) >= Date.parse(since)).map((d) => [d.id, d]));
+  for (const d of await chrome.downloads.search({ startedAfter: since, orderBy: ["startTime"] })) all.set(d.id, d);
+  return [...all.values()].filter((d) => !claimed.has(d.id));
+}
+/** Asal unduhan tanpa alamat lengkap atau nama berkas, untuk pesan kesalahan. */
+function origin(u) {
+  const inner = (u ?? "").replace(/^blob:/, "");
+  if (!inner) return "empty";
+  if (inner.startsWith("null")) return "blob:null";
+  if (inner.startsWith("data:")) return "data:";
+  try {
+    const { origin: o, hostname } = new URL(inner);
+    if (!u.startsWith("blob:") && !/(^|\.)(google|googleapis|googleusercontent|usercontent)\.(com|goog)$/.test(hostname)) return "another site";
+    return (u.startsWith("blob:") ? "blob:" : "") + o;
+  } catch {
+    return "unknown";
+  }
+}
+const GOOGLE = /(^|\.)(google|googleusercontent|googleapis)\.com$/;
+
+function fromStudio(d) {
+  const url = d.finalUrl || d.url;
+  if (url.startsWith(`blob:${SITE}/`)) return true;
+  // Helium menyamarkan asal blob menjadi "null" dan mengosongkan perujuknya.
+  if (url.startsWith("blob:null") && !d.referrer) return true;
+  // Nama yang diberikan tombol unduh AI Studio, bila berkas dibuat di bingkai lain.
+  if (/^(blob|data):/.test(url) && /(^|[\\/])Generated (Audio|Video|Image|Music) [^\\/]*$/.test(d.filename ?? "")) return true;
+  if (!(d.referrer ?? "").startsWith(SITE)) return url.startsWith("data:") && !d.referrer;
+  return url.startsWith("data:") || GOOGLE.test(new URL(url).hostname);
+}
+
+const native = {
+  /** Chat paralel: tab baru di profil browser yang sama. */
+  async openTab({ url }, tabId) {
+    if (new URL(url).origin !== SITE) throw new Error("Tab address not allowed.");
+    await chrome.tabs.create({ url, active: false, openerTabId: tabId });
+    return true;
+  },
+  async focusTab(_, tabId) {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
+    return true;
+  },
+  /** Tab tersembunyi tidak merender jawaban. Tampilkan tanpa merebut fokus jendela; hasilnya tab yang tadi aktif. */
+  async wake(_, tabId) {
+    const { windowId } = await chrome.tabs.get(tabId);
+    const [before] = await chrome.tabs.query({ active: true, windowId });
+    await chrome.tabs.update(tabId, { active: true });
+    return before && before.id !== tabId ? before.id : null;
+  },
+  /** Kembali ke tab semula, kecuali pengguna sudah berpindah sendiri. */
+  async unwake({ to }, tabId) {
+    const tab = await chrome.tabs.get(tabId);
+    if (to !== null && tab.active) await chrome.tabs.update(to, { active: true }).catch(() => {});
+    return true;
+  },
+  async closeTab(_, tabId) {
+    const { windowId } = await chrome.tabs.get(tabId);
+    if ((await chrome.tabs.query({ windowId })).length === 1) {
+      throw new Error("This is the only tab in that window; closing it would close the browser window. Let the user close it.");
+    }
+    setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 50); // beri waktu balasan terkirim
+    return true;
+  },
+  async downloadFind({ since }) {
+    const d = (await recent(since)).find(fromStudio);
+    if (!d) return null;
+    claimed.add(d.id);
+    return { id: d.id };
+  },
+  async downloadSeen({ since }) {
+    return (await recent(since)).map((d) => `${origin(d.finalUrl || d.url)} (perujuk ${origin(d.referrer)}, ${d.state})`);
+  },
+  async downloadState({ id }) {
+    const d = (await chrome.downloads.search({ id }))[0] ?? seen.get(id);
+    if (!d) throw new Error("The download disappeared from Chrome's list.");
+    return {
+      state: d.state,
+      filename: d.filename,
+      received: d.bytesReceived,
+      error: d.error ?? null,
+      blocked: !["safe", "accepted"].includes(d.danger),
+    };
+  },
+  async downloadUrl({ url }) {
+    const u = new URL(url);
+    if (u.protocol !== "https:" || !GOOGLE.test(u.hostname)) throw new Error("Media address not allowed.");
+    const id = await chrome.downloads.download({ url, conflictAction: "uniquify" });
+    claimed.add(id);
+    return { id };
+  },
+};
+
+function connect(tabId, creds) {
+  const s = sessions.get(tabId);
+  s.ws?.close();
+  const ws = new WebSocket(`ws://127.0.0.1:${creds.port}/?token=${encodeURIComponent(creds.token)}`);
+  s.ws = ws;
+  // Lalu lintas berkala menjaga service worker tetap hidup.
+  const beat = setInterval(() => ws.readyState === 1 && ws.send('{"ping":1}'), 20_000);
+  ws.onopen = () => badge(tabId, true);
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (Object.hasOwn(native, msg.method)) {
+      native[msg.method](msg.params, tabId).then(
+        (result) => ws.send(JSON.stringify({ id: msg.id, result })),
+        (err) => ws.send(JSON.stringify({ id: msg.id, error: err.message })),
+      );
+      return;
+    }
+    const port = sessions.get(tabId)?.port;
+    if (port) port.postMessage(msg);
+    else ws.send(JSON.stringify({ id: msg.id, error: "The AI Studio page is reloading." }));
+  };
+  ws.onclose = () => {
+    clearInterval(beat);
+    if (sessions.get(tabId)?.ws !== ws) return;
+    sessions.get(tabId).ws = null;
+    badge(tabId, false);
+    chrome.storage.session.remove(key(tabId));
+  };
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  const tabId = port.sender?.tab?.id;
+  if (port.name !== "aistudio" || tabId === undefined) return;
+  const s = sessions.get(tabId) ?? { ws: null };
+  s.port = port;
+  sessions.set(tabId, s);
+
+  port.onMessage.addListener(async (msg) => {
+    if (msg.hello) {
+      let creds = msg.creds;
+      if (creds) await chrome.storage.session.set({ [key(tabId)]: creds });
+      else if (!s.ws) creds = (await chrome.storage.session.get(key(tabId)))[key(tabId)];
+      if (creds && sessions.get(tabId) === s) connect(tabId, creds);
+    } else if (s.ws?.readyState === 1) {
+      s.ws.send(JSON.stringify(msg));
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError; // halaman yang masuk cache tombol Back memutus port; bukan kesalahan
+    if (s.port === port) s.port = null;
+  });
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  sessions.get(tabId)?.ws?.close();
+  sessions.delete(tabId);
+  chrome.storage.session.remove(key(tabId));
+});
