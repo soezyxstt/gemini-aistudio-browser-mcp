@@ -1,16 +1,31 @@
 name: test
 on:
   push:
-    branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: GOOS=darwin go vet .
+
+  # The same tests check the Node server and the Go program.
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        server: [node, go]
         # The slow audio and download tests run as their own job; the skip pattern is its exact complement.
         suite:
           - { package: gemini-browser-mcp, args: "" }
@@ -20,6 +35,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
+        shell: bash
         working-directory: packages/${{ matrix.suite.package }}
     steps:
       - uses: actions/checkout@v4
@@ -29,5 +45,16 @@ jobs:
           cache: npm
           cache-dependency-path: packages/*/package-lock.json
       - run: npm ci
+      - uses: actions/setup-go@v5
+        if: matrix.server == 'go'
+        with:
+          go-version-file: go.mod
+      - name: Build the Go program
+        if: matrix.server == 'go'
+        working-directory: .
+        # The race detector needs a C compiler, which only the Linux runner is sure to have.
+        run: |
+          go build ${{ runner.os == 'Linux' && '-race' || '' }} -o bin/browser-mcp.exe .
+          echo "BROWSER_MCP_BIN=${{ github.workspace }}/bin/browser-mcp.exe" >> "$GITHUB_ENV"
+          echo "GORACE=halt_on_error=1" >> "$GITHUB_ENV"
       - run: node --test ${{ matrix.suite.args && format('"{0}"', matrix.suite.args) || '' }} test/*.test.js
-        shell: bash

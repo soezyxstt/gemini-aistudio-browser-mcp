@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import WebSocket from "ws";
 import { EXTENSION_ID } from "../src/extension-id.js";
-import { setup } from "./harness.js";
+import { COMMAND, setup, TOOLS } from "./harness.js";
 
 test("sambung, tanya, Markdown, chat baru", async (t) => {
   const c = await setup(t);
@@ -49,22 +49,24 @@ test("draf pengguna tidak ditimpa", async (t) => {
 });
 
 test("menolak origin atau token yang salah", async (t) => {
-  const { bridge } = await setup(t);
-  const attempt = (token, origin) => new Promise((res) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${bridge.port}/?token=${token}`, { origin });
+  const c = await setup(t);
+  const { port, token } = await c.endpoint();
+  const attempt = (given, origin) => new Promise((res) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${given}`, { origin });
     ws.on("open", () => res("open"));
     ws.on("error", (e) => res(e.message));
   });
-  assert.match(await attempt(bridge.channel("main").token, "https://evil.example"), /401/);
+  assert.match(await attempt(token, "https://evil.example"), /401/);
   assert.match(await attempt("salah", `chrome-extension://${EXTENSION_ID}`), /401/);
-  assert.equal(bridge.channel("main").connected, false);
+  assert.equal(JSON.parse((await c.call("gemini_status")).text).main.connected, false);
 });
 
 test("berjalan sebagai proses stdio", async (t) => {
   const client = new Client({ name: "t", version: "1" });
   t.after(() => client.close());
-  await client.connect(new StdioClientTransport({
-    command: process.execPath, args: [new URL("../src/index.js", import.meta.url).pathname.replace(/^\/(\w:)/, "$1")],
-  }));
-  assert.equal((await client.listTools()).tools.length, 17);
+  await client.connect(new StdioClientTransport(COMMAND));
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 17);
+  // Skema untuk versi Go dibuat dari versi Node; jalankan scripts/tool-schemas.mjs bila berbeda.
+  assert.deepEqual({ instructions: client.getInstructions(), tools }, TOOLS);
 });

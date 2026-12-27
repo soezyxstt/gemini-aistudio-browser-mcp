@@ -2,7 +2,9 @@
 // Struktur DOM disalin dari halaman asli (23 Des 2026), kecuali hasil video/suara yang merupakan perkiraan.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { JSDOM } from "jsdom";
 import WebSocket from "ws";
@@ -441,25 +443,55 @@ function createBrowser(o) {
   return b;
 }
 
-export async function setup(t, opts = {}) {
-  const o = { delay: 60, ...opts };
+/** Server sebagai proses: program Go bila BROWSER_MCP_BIN diisi, selain itu versi Node. */
+const BIN = process.env.BROWSER_MCP_BIN;
+export const COMMAND = BIN
+  ? { command: BIN, args: ["aistudio"] }
+  : { command: process.execPath, args: [fileURLToPath(new URL("../src/index.js", import.meta.url))] };
+export const TOOLS = JSON.parse(readFileSync(new URL("../../../internal/studio/tools.json", import.meta.url), "utf8"));
+
+/** Menyambungkan klien ke server Node di proses ini, atau ke program Go lewat stdio. */
+async function start(openUrl, { appUrl, accounts, ...timing }) {
+  const client = new Client({ name: "t", version: "1" });
+  if (BIN) {
+    client.fallbackNotificationHandler = async ({ method, params }) => { if (method === "test/openUrl") await openUrl(params.url); };
+    await client.connect(new StdioClientTransport({ ...COMMAND, stderr: "inherit", env: {
+      ...process.env, BROWSER_MCP_TEST: JSON.stringify({ ...timing, notifyURL: true }), ...(accounts && { AISTUDIO_MCP_ACCOUNTS: accounts.join() }),
+    } }));
+    return { client, stop: () => client.close() };
+  }
   const bridge = new Bridge();
   await bridge.start();
-  const browser = createBrowser(o);
-  const ctx = { bridge, browser, opened: 0, urls: [] };
-  const server = createServer({
-    bridge, accounts: o.accounts, appUrl: `${ORIGIN}/prompts/new_chat`, connectMs: 2000, pollMs: o.pollMs ?? 25, downloadStartMs: 400, confirmMs: 600, stepMs: 700, renderMs: 600, mediaMs: 60, audioCheckMs: 1500, pageMs: 600,
-    openUrl: async (u) => { ctx.opened++; ctx.urls.push(u); ctx.page = browser.open(u); },
-  });
-  const client = new Client({ name: "t", version: "1" });
+  const server = createServer({ bridge, appUrl, accounts, openUrl, ...timing });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
-  t.after(async () => { browser.close(); await client.close(); await bridge.stop(); });
+  return { client, stop: async () => { await client.close(); await bridge.stop(); } };
+}
+
+export async function setup(t, opts = {}) {
+  const o = { delay: 60, ...opts };
+  const browser = createBrowser(o);
+  const ctx = { browser, opened: 0, urls: [] };
+  ctx.open = (u) => { ctx.opened++; ctx.urls.push(u); ctx.page = browser.open(u); };
+  const { client, stop } = await start(async (u) => ctx.open(u), {
+    accounts: o.accounts, appUrl: `${ORIGIN}/prompts/new_chat`, connectMs: 2000, pollMs: o.pollMs ?? 25, downloadStartMs: 400, confirmMs: 600, stepMs: 700, renderMs: 600, mediaMs: 60, audioCheckMs: 1500, pageMs: 600,
+  });
+  t.after(async () => { browser.close(); await stop(); });
   ctx.call = async (name, args = {}) => {
     const r = await client.callTool({ name, arguments: args });
     return { text: r.content[0].text, isError: !!r.isError };
   };
   ctx.json = async (...x) => JSON.parse((await ctx.call(...x)).text);
+  // Alamat WebSocket dan token, dibaca dari URL tab yang sengaja tidak dibuka.
+  ctx.endpoint = async () => {
+    let url;
+    const open = ctx.open;
+    ctx.open = (u) => { url = u; };
+    await ctx.call("open_aistudio_browser_connection");
+    ctx.open = open;
+    const q = new URLSearchParams(new URL(url).hash.slice(1));
+    return { port: q.get("mcpPort"), token: q.get("mcpToken") };
+  };
   if (o.connect !== false) await ctx.call("open_aistudio_browser_connection");
   return ctx;
 }
