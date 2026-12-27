@@ -15,9 +15,20 @@ Keduanya terpisah, jadi boleh dipasang salah satu saja.
 
 ## Pasang
 
-Perlu Node.js 20 ke atas dan Chrome 116 ke atas, atau browser Chromium lain.
+Ada dua versi server. Alat, setelan, dan ekstensinya sama, dan keduanya diuji dengan tes yang sama.
 
-1. Ambil kodenya:
+| Versi | Yang diperlukan | Pilih bila |
+| --- | --- | --- |
+| **Program** (Go) | Tidak ada, cukup unduh satu file | Anda hanya ingin memakainya |
+| **Node** | Node.js 20 ke atas | Anda sudah memakai Node, atau ingin mengubah kodenya |
+
+Keduanya perlu Chrome 116 ke atas atau browser Chromium lain.
+
+1. Ambil servernya.
+
+   *Program:* unduh arsip untuk sistem Anda dari [Releases](https://github.com/soezyxstt/gemini-aistudio-browser-mcp/releases/latest), lalu ekstrak ke folder yang tidak akan dipindah. Isinya `browser-mcp` dan kedua ekstensi. Programnya tidak ditandatangani secara digital. Bila macOS memblokirnya, jalankan `xattr -dr com.apple.quarantine /PATH` pada folder itu.
+
+   *Node:*
 
    ```sh
    git clone https://github.com/soezyxstt/gemini-aistudio-browser-mcp.git
@@ -26,11 +37,25 @@ Perlu Node.js 20 ke atas dan Chrome 116 ke atas, atau browser Chromium lain.
    npm ci --prefix packages/aistudio-browser-mcp
    ```
 
-2. Buka `chrome://extensions`, aktifkan **Developer mode**, klik **Load unpacked**, lalu pilih `packages/gemini-browser-mcp/extension`. Ulangi untuk `packages/aistudio-browser-mcp/extension` bila ingin keduanya. Login ke Gemini atau AI Studio di profil browser yang sama.
+2. Buka `chrome://extensions`, aktifkan **Developer mode**, klik **Load unpacked**, lalu pilih folder ekstensinya. Ulangi bila ingin keduanya.
 
-3. Daftarkan server ke agent Anda. Ganti `/PATH` dengan lokasi lengkap folder hasil clone; di Windows pakai garis miring biasa, misalnya `C:/tools/gemini-aistudio-browser-mcp`.
+   | | Program | Node |
+   | --- | --- | --- |
+   | Gemini | `gemini-extension` | `packages/gemini-browser-mcp/extension` |
+   | AI Studio | `aistudio-extension` | `packages/aistudio-browser-mcp/extension` |
 
-   Claude Code:
+   Login ke Gemini atau AI Studio di profil browser yang sama.
+
+3. Daftarkan server ke agent Anda. Ganti `/PATH` dengan lokasi lengkap folder dari langkah 1. Di Windows pakai garis miring biasa dan tambahkan `.exe`, misalnya `C:/tools/browser-mcp/browser-mcp.exe`.
+
+   Claude Code dengan program:
+
+   ```sh
+   claude mcp add --scope user gemini-browser -- "/PATH/browser-mcp" gemini
+   claude mcp add --scope user aistudio-browser -- "/PATH/browser-mcp" aistudio
+   ```
+
+   Claude Code dengan Node:
 
    ```sh
    claude mcp add --scope user gemini-browser -- node "/PATH/packages/gemini-browser-mcp/src/index.js"

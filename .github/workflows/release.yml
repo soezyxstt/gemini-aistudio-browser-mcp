@@ -1,0 +1,47 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check that every version matches the tag
+        run: |
+          for f in packages/*/package.json packages/*/extension/manifest.json; do
+            test "v$(jq -r .version "$f")" = "$GITHUB_REF_NAME" || { echo "$f has another version"; exit 1; }
+          done
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir dist
+          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            export GOOS=${target%/*} GOARCH=${target#*/}
+            name=browser-mcp-${GOOS/darwin/macos}-$GOARCH
+            exe=browser-mcp
+            if [ $GOOS = windows ]; then exe=browser-mcp.exe; fi
+            mkdir "dist/$name"
+            go build -trimpath -ldflags "-s -w" -o "dist/$name/$exe" .
+            cp -r packages/gemini-browser-mcp/extension "dist/$name/gemini-extension"
+            cp -r packages/aistudio-browser-mcp/extension "dist/$name/aistudio-extension"
+            cp LICENSE README.md README.id.md "dist/$name/"
+            if [ $GOOS = windows ]; then (cd dist && zip -qr "$name.zip" "$name"); else tar -C dist -czf "dist/$name.tar.gz" "$name"; fi
+          done
+          cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz dist/SHA256SUMS --title "$GITHUB_REF_NAME" --generate-notes --verify-tag

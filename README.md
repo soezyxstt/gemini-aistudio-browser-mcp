@@ -10,7 +10,7 @@ Two local MCP servers that let an AI agent use the Google web apps you are alrea
 | [`aistudio-browser`](packages/aistudio-browser-mcp) | aistudio.google.com | Playground with all run settings, text to speech, video, music |
 
 ```
-Agent <-stdio-> Node server <-WebSocket 127.0.0.1 + token-> Chrome extension <-> Google tab
+Agent <-stdio-> MCP server <-WebSocket 127.0.0.1 + token-> Chrome extension <-> Google tab
 ```
 
 The servers are independent. Install one or both.
@@ -19,9 +19,20 @@ The servers are independent. Install one or both.
 
 ## Install
 
-You need Node.js 20 or newer and Chrome 116 or newer, or another Chromium browser.
+There are two versions of the servers. They have the same tools, settings and extensions, and the same tests check both.
 
-**1. Get the code**
+| Version | You need | Choose it when |
+| --- | --- | --- |
+| **Program** (Go) | Nothing else: one file to download | You just want to use it |
+| **Node** | Node.js 20 or newer | You already use Node, or want to change the code |
+
+Both need Chrome 116 or newer, or another Chromium browser.
+
+**1. Get the server**
+
+*Program:* download the archive for your system from [Releases](https://github.com/soezyxstt/gemini-aistudio-browser-mcp/releases/latest) and unpack it to a folder that stays there. It holds `browser-mcp` and both extensions. The program is not code-signed. On macOS, run `xattr -dr com.apple.quarantine /PATH` on the folder if the system blocks it.
+
+*Node:*
 
 ```sh
 git clone https://github.com/soezyxstt/gemini-aistudio-browser-mcp.git
@@ -32,16 +43,35 @@ npm ci --prefix packages/aistudio-browser-mcp
 
 **2. Load the extension**
 
-Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose `packages/gemini-browser-mcp/extension`. Do the same for `packages/aistudio-browser-mcp/extension` if you want both.
+Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the extension folder. Repeat this if you want both.
+
+| | Program | Node |
+| --- | --- | --- |
+| Gemini | `gemini-extension` | `packages/gemini-browser-mcp/extension` |
+| AI Studio | `aistudio-extension` | `packages/aistudio-browser-mcp/extension` |
 
 Sign in to Gemini or AI Studio in that same browser profile. If this is not your default browser, set the `*_MCP_BROWSER` variable described below.
 
 **3. Add the server to your agent**
 
-Replace `/PATH` with the full path of the cloned folder. On Windows, use forward slashes: `C:/tools/gemini-aistudio-browser-mcp`.
+Replace `/PATH` with the full path of the folder from step 1. On Windows, use forward slashes and add `.exe`: `C:/tools/browser-mcp/browser-mcp.exe`.
+
+The examples use the program. For the Node version, use these instead:
+
+| | `command` | `args` |
+| --- | --- | --- |
+| Gemini | `node` | `/PATH/packages/gemini-browser-mcp/src/index.js` |
+| AI Studio | `node` | `/PATH/packages/aistudio-browser-mcp/src/index.js` |
 
 <details open>
 <summary><b>Claude Code</b></summary>
+
+```sh
+claude mcp add --scope user gemini-browser -- "/PATH/browser-mcp" gemini
+claude mcp add --scope user aistudio-browser -- "/PATH/browser-mcp" aistudio
+```
+
+With Node:
 
 ```sh
 claude mcp add --scope user gemini-browser -- node "/PATH/packages/gemini-browser-mcp/src/index.js"
@@ -54,13 +84,13 @@ claude mcp add --scope user aistudio-browser -- node "/PATH/packages/aistudio-br
 
 ```toml
 [mcp_servers.gemini-browser]
-command = "node"
-args = ["/PATH/packages/gemini-browser-mcp/src/index.js"]
+command = "/PATH/browser-mcp"
+args = ["gemini"]
 tool_timeout_sec = 90.0
 
 [mcp_servers.aistudio-browser]
-command = "node"
-args = ["/PATH/packages/aistudio-browser-mcp/src/index.js"]
+command = "/PATH/browser-mcp"
+args = ["aistudio"]
 tool_timeout_sec = 330.0
 ```
 </details>
@@ -73,14 +103,8 @@ Gemini CLI reads `~/.gemini/settings.json`. In Antigravity, open the raw MCP con
 ```json
 {
   "mcpServers": {
-    "gemini-browser": {
-      "command": "node",
-      "args": ["/PATH/packages/gemini-browser-mcp/src/index.js"]
-    },
-    "aistudio-browser": {
-      "command": "node",
-      "args": ["/PATH/packages/aistudio-browser-mcp/src/index.js"]
-    }
+    "gemini-browser": { "command": "/PATH/browser-mcp", "args": ["gemini"] },
+    "aistudio-browser": { "command": "/PATH/browser-mcp", "args": ["aistudio"] }
   }
 }
 ```
@@ -124,11 +148,26 @@ Set these as environment variables in your agent's MCP config. For AI Studio, re
 - **Nothing happens, or the answer is empty:** the browser window must not be minimized. Google's pages pause in hidden windows.
 - **Downloads do not start:** turn off "Ask where to save each file before downloading" and allow multiple downloads if the browser asks.
 - **Something on the page is not found:** ask the agent to run `gemini_diagnose` or `aistudio_diagnose`. If elements are missing, Google changed the page; please open an issue with that output, after removing your email address.
-- **After updating:** run `git pull` and `npm ci` again, reload the extension in `chrome://extensions`, close old Google tabs and start a new agent session.
+- **After updating:** unpack the new release over the old folder, or run `git pull` and `npm ci` again. Then reload the extension in `chrome://extensions`, close old Google tabs and start a new agent session.
 
 ## Development
 
-Run `npm test` inside a package. The tests use a simulated page and never contact Google. Page selectors live in the `SEL` object of each `extension/content.js`. Code comments and test names are currently in Indonesian.
+| Folder | Content |
+| --- | --- |
+| `packages/*/src` | Node servers; the reference for how the tools behave |
+| `packages/*/extension` | Browser extensions, used by both versions |
+| `packages/*/test` | Tests for both versions, with a simulated page. They never contact Google |
+| `main.go`, `internal/` | Go program |
+
+```sh
+npm test                                              # in a package: tests the Node server
+go build -o bin/browser-mcp . && go test ./...        # builds the program and runs its unit tests
+BROWSER_MCP_BIN="$PWD/../../bin/browser-mcp" npm test # in a package: tests the program
+```
+
+Change behaviour in both versions. After changing a tool's schema or description in Node, run `node scripts/tool-schemas.mjs` to update the copy inside the program; a test fails if you forget. Page selectors live in the `SEL` object of each `extension/content.js`. Code comments in `packages/` and test names are currently in Indonesian.
+
+To release, set the same version in both `package.json` and `manifest.json` files, then push a tag such as `v1.0.0`.
 
 ## License
 
