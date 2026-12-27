@@ -54,7 +54,7 @@ test("daftar kapabilitas, pencarian, dan ganti model", async (t) => {
   const all = JSON.parse((await c.call("gemini_list_capabilities")).text);
   assert.deepEqual(all.mentions.Connectors, ["Canva", "Gmail"]);
   assert.deepEqual(all.tools, ["Create image", "Canvas"]);
-  assert.deepEqual(all.models, ["Everyday help (Helium)", "Deeper analysis (Neon) [aktif]", "Code (Carbon) [terkunci]"]);
+  assert.deepEqual(all.models, ["Everyday help (Helium)", "Deeper analysis (Neon) [active]", "Code (Carbon) [locked]"]);
   assert.deepEqual(all.thinking_levels, ["Low (Fast)", "High (Extra)"]);
   const q = JSON.parse((await c.call("gemini_list_capabilities", { query: "goo" })).text);
   assert.deepEqual(q.mentions.Connectors, ["Google Drive", "Google Keep"]);

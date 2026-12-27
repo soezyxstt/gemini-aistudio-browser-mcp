@@ -14,8 +14,8 @@ jobs:
         # The slow audio and download tests run as their own job; the skip pattern is its exact complement.
         suite:
           - { package: gemini-browser-mcp, args: "" }
-          - { package: aistudio-browser-mcp, args: "--test-name-pattern=/audio|pemutar|unduhan/i" }
-          - { package: aistudio-browser-mcp, args: "--test-skip-pattern=/audio|pemutar|unduhan/i" }
+          - { package: aistudio-browser-mcp, args: "--test-name-pattern=audio|pemutar|unduhan" }
+          - { package: aistudio-browser-mcp, args: "--test-skip-pattern=audio|pemutar|unduhan" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:

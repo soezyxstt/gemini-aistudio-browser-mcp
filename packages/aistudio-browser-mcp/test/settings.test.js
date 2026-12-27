@@ -68,9 +68,9 @@ test("panel Run settings yang tertutup dibuka sendiri", async (t) => {
 test("setelan yang gagal tidak pernah mengirim, draf dibersihkan", async (t) => {
   const c = await setup(t);
   for (const [settings, error] of [
-    [{ Temperature: 3 }, /antara 0 dan 2/], [{ Temperature: 0.333 }, /kelipatan/], [{ Temperature: "panas" }, /angka/],
+    [{ Temperature: 3 }, /between 0 and 2/], [{ Temperature: 0.333 }, /multiple of/], [{ Temperature: "panas" }, /must be a number/],
     [{ "Thinking level": "Ultra" }, /Options: Low, High/], [{ "Google Maps": true }, /not available/], [{ Kecepatan: 1 }, /Options: System/],
-    [{ "Code execution": "ya" }, /true atau false/], [{ structured_output: { buruk: 1 } }, /Invalid schema/], [{ safety: { Racun: "Off" } }, /Kategori/],
+    [{ "Code execution": "ya" }, /true or false/], [{ structured_output: { buruk: 1 } }, /Invalid schema/], [{ safety: { Racun: "Off" } }, /Category/],
   ]) {
     const r = await c.call("aistudio_ask", { prompt: "x", settings });
     assert.ok(r.isError);
