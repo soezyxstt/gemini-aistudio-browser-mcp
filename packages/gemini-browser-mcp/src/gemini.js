@@ -615,7 +615,10 @@ export class Gemini {
         throw e;
       }
       // Klik tepat sekali. Tidak pernah diulang, agar prompt tidak terkirim ganda.
-      this.#fresh = !(await this.status()).conversationId;
+      // Record a chat ID that appeared since #authorize; otherwise our own chat would need permission.
+      const { conversationId } = await this.status();
+      this.#claim(conversationId);
+      this.#fresh = !conversationId;
       await this.#call("send");
       await this.#until(
         async () => (await this.status()).editorEmpty,

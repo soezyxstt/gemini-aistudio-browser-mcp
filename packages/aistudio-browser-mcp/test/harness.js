@@ -236,13 +236,15 @@ function page(tab, url, o) {
           if (isVideo || isMusic) result($(".turn-content", turn), isVideo ? "video" : "audio");
         }
         turn.insertAdjacentHTML("beforeend", '<div class="turn-action-strip"><span class="turn-action-strip-timer">1s</span></div>');
-        if (!isMusic) setTimeout(() => {
+        const giveId = () => {
           if (!window.location?.pathname.endsWith("new_chat")) return;
           tab.browser.chatNo++;
           window.history.pushState(null, "", `/prompts/chat${tab.browser.chatNo}`);
           $("h1").textContent = sent.prompt;
           tab.browser.chats[`chat${tab.browser.chatNo}`] = sent.prompt;
-        }, 120); // ID muncul setelah jawaban selesai, seperti di halaman asli
+        };
+        if (o.idOnDraft) tab.giveId = giveId;
+        else if (!isMusic) setTimeout(giveId, 120); // ID muncul setelah jawaban selesai, seperti di halaman asli
       }, o.delay);
     };
   };
@@ -292,7 +294,10 @@ function page(tab, url, o) {
       setTimeout(() => { $("[data-test-id=status]", p).textContent = "12 tokens"; }, 30);
     }
   });
-  text()?.addEventListener("input", () => refresh());
+  text()?.addEventListener("input", () => {
+    refresh();
+    if (text().value) { tab.giveId?.(); tab.giveId = null; }
+  });
   if (run) wireRun(run);
 
   // ---- Audio ----

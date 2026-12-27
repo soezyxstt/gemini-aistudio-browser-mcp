@@ -598,7 +598,8 @@ export class Studio {
       throw e;
     }
     // Klik tepat sekali. Tidak pernah diulang, agar tidak terkirim atau terpakai ganda.
-    this.#fresh = !(await this.#call("status")).conversationId;
+    // status() also records a chat ID that appeared since #authorize; otherwise our own chat would need permission.
+    this.#fresh = !(await this.status()).conversationId;
     await this.#call("send");
     await this.#until(async () => {
       const r = await this.#call("read");

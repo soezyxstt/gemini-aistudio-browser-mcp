@@ -40,7 +40,7 @@ b = 2
 </code></pre></code-block>
 <table><tr><th>x</th><th>y</th></tr><tr><td>1</td><td>2</td></tr></table><p>Rumus <span class="math-inline" data-math="E=mc^2">zz</span></p>`;
 
-function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1 } = {}) {
+function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, idOnDraft = false, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1 } = {}) {
   const dom = new JSDOM(
     `<a href="/app">New chat</a><conversations-list></conversations-list><a class="mavatar-footer-left" aria-label="Akun: Uji (${/\/u\/1\//.test(url) ? "dua" : "uji"}@example.com)"></a><temp-chat-button><button></button></temp-chat-button><div id="temp"></div><div id="log"></div><div id="mode"></div><input-area-v2><div id="files"></div><div id="tool"></div><input-companion></input-companion><div class="simplified-input-menu-container"><button aria-expanded="false">+</button></div><rich-textarea><div contenteditable="true"></div></rich-textarea>
      <button data-test-id="bard-mode-menu-button">Neon High</button>
@@ -83,8 +83,9 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
       $("#at").innerHTML = "";
     };
   };
+  let giveId = null;
   document.execCommand = (cmd, _, value) => {
-    if (cmd === "insertText") ed.append(value);
+    if (cmd === "insertText") { ed.append(value); giveId?.(); }
     else ed.textContent = "";
     refresh();
     if (!value || value.length === 1) renderAt();
@@ -261,9 +262,14 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
     startConversation();
     const temp = !!$("#temp").textContent;
     if (!temp && !/\/app\/./.test(window.location.pathname)) {
-      const id = `chat${++chatNo}x${tabId}`;
-      window.history.pushState(null, "", `/app/${id}`);
-      addChat(id, sent.at(-1));
+      const prompt = sent.at(-1);
+      giveId = () => {
+        const id = `chat${++chatNo}x${tabId}`;
+        window.history.pushState(null, "", `/app/${id}`);
+        addChat(id, prompt);
+        giveId = null;
+      };
+      if (!idOnDraft) giveId();
     }
     $("#log").insertAdjacentHTML("beforeend", `<user-query><div class="query-text"><h5 class="screen-reader-user-query-label">You said</h5>${sent.at(-1)}</div></user-query>`);
     const wrap = $(".send-button");

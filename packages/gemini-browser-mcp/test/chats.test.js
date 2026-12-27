@@ -158,3 +158,10 @@ test("ganti akun membuka /u/N, tetapi tidak saat ada draf", async (t) => {
   assert.ok(old.closed.yes);
   assert.match(c.page.window.location.pathname, /^\/u\/1\//);
 });
+
+test("chat ID that appears while the next prompt is typed still belongs to the session", async (t) => {
+  const c = await ready(t, { idOnDraft: true });
+  await c.call("gemini_ask", { prompt: "a" });
+  assert.match((await c.call("gemini_ask", { prompt: "b" })).text, /status: complete/);
+  assert.match((await c.call("gemini_read_chat")).text, /\[user\]\nb/);
+});

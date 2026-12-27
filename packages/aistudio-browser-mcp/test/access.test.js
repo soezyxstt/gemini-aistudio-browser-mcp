@@ -120,3 +120,10 @@ test("nomor akun di luar daftar tidak pernah dibuka", async (t) => {
   assert.ok(r.isError && /not found/.test(r.text), r.text);
   assert.ok(!c.urls.some((u) => u.includes("/u/1/")), c.urls.join());
 });
+
+test("chat ID that appears while the next prompt is typed still belongs to the session", async (t) => {
+  const c = await setup(t, { idOnDraft: true });
+  await c.call("aistudio_ask", { prompt: "a" });
+  assert.match((await c.call("aistudio_ask", { prompt: "b" })).text, /status: complete/);
+  assert.match((await c.call("aistudio_read_chat")).text, /\[user\]\nb/);
+});
