@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Studio Browser MCP Bridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Connects a Google AI Studio tab to a local MCP server.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAusSe3M1nTYGF+Gu45m8FIf3/dhP65w7SrQik0ESbE8esAql8jvCotJXJ3ojgQO2lFl0Pv+s/kBBqnB0GkwcSMvI7+PPovZDYUwesHtqSPQDPaT0cEnPSBDcSx3RYqDWaOpYyM9oQHmybWi9mKMSDEPL7iJ2c01G6GbsnfPyx6BlsTohdygHThu/yGm08STztAHLjCB3VdjP6+uhWAgdwFFb2yKyNKF438V4RpFfkPmLgDwTtbrNAf76ijwr+sYhtX5OGcz61Ocuhdrzjbvd6V/T80Jaj0sBZp5gt6omOA6C5hK6az2HuDbGLIu9WBeOpMbXRc++XG2FbnhsN2DingwIDAQAB",

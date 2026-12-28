@@ -59,3 +59,19 @@ jobs:
           echo "BROWSER_MCP_BIN=${{ github.workspace }}/bin/browser-mcp.exe" >> "$GITHUB_ENV"
           echo "GORACE=halt_on_error=1" >> "$GITHUB_ENV"
       - run: node --test ${{ matrix.suite.args && format('"{0}"', matrix.suite.args) || '' }} test/*.test.js
+
+  # Window focus cannot be simulated, so this part runs in a real Chrome.
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save puppeteer
+      - run: node --test test-browser/agent-window.test.mjs

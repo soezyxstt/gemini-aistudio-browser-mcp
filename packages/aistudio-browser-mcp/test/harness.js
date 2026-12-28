@@ -416,7 +416,8 @@ function createBrowser(o) {
     return tab;
   };
   b.close = () => { for (const t of b.tabs) { onRemoved.fire(t.id); t.window.close(); } };
-  vm.runInNewContext(src("background.js"), {
+  const scope = {
+    importScripts: (f) => vm.runInContext(src(f), scope),
     setTimeout, setInterval, clearInterval, encodeURIComponent, URL,
     WebSocket: class extends WebSocket {
       constructor(u) { super(u, { origin: `chrome-extension://${EXTENSION_ID}` }); }
@@ -430,7 +431,7 @@ function createBrowser(o) {
         if (id !== 99) for (const fn of b.waiting.splice(0)) fn();
       }, get: async (id) => ({ id, windowId: 1, active: b.active === id }), query: async ({ active }) => (active ? [{ id: b.active }] : o.onlyTab ? b.tabs.slice(-1) : [{ id: 99 }, ...b.tabs]),
       remove: async (id) => { b.closed.push(id); onRemoved.fire(id); } },
-      windows: { update: async () => {} },
+      windows: { update: async () => {}, get: async (id) => ({ id, focused: false }), create: async () => ({ id: 2 }), getAll: async () => [{ id: 1 }] },
       downloads: {
         onCreated, onChanged,
         search: async ({ id, startedAfter }) => downloads.filter((d) => (id === undefined ? d.startTime >= startedAfter : d.id === id)),
@@ -440,7 +441,8 @@ function createBrowser(o) {
         set: async (v) => void Object.assign(store, v), get: async (k) => ({ [k]: store[k] }), remove: async (k) => void delete store[k],
       } },
     },
-  });
+  };
+  vm.runInNewContext(src("background.js"), scope);
   return b;
 }
 

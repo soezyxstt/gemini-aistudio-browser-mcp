@@ -74,6 +74,10 @@ Bila ada beberapa akun yang login, minta agent menyambung dengan alamat emailnya
 
 Variabel lingkungan opsional, privasi, dan pemecahan masalah dijelaskan di [README bahasa Inggris](README.md#optional-settings). Pesan alat dan kartu izin memakai bahasa Inggris.
 
+## Tab Anda tidak berpindah
+
+Ekstensi menaruh tab agent di jendela browser terpisah tanpa fokus, jadi tab yang sedang Anda lihat tidak berganti. Browser masih bisa muncul ke depan sebentar saat agent pertama kali tersambung. Biarkan jendela agent terbuka dan jangan diminimalkan. Bila jawaban macet saat jendela itu tertutup penuh oleh jendela lain, sisakan sedikit bagiannya agar terlihat.
+
 ## Lisensi
 
 [MIT](LICENSE)

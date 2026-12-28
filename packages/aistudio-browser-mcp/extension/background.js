@@ -1,6 +1,7 @@
 // Memegang WebSocket ke server lokal. Dilakukan di sini, bukan di halaman,
 // agar tidak terkena CSP dan pembatasan akses jaringan lokal milik situs.
 const SITE = "https://aistudio.google.com";
+importScripts("agent-window.js");
 const sessions = new Map(); // tabId -> { ws, port }
 const key = (tabId) => `tab:${tabId}`;
 
@@ -55,11 +56,14 @@ function fromStudio(d) {
   return url.startsWith("data:") || GOOGLE.test(new URL(url).hostname);
 }
 
+const isOurs = (tabId) => Boolean(sessions.get(tabId)?.ws);
+
 const native = {
   /** Chat paralel: tab baru di profil browser yang sama. */
   async openTab({ url }, tabId) {
     if (new URL(url).origin !== SITE) throw new Error("Tab address not allowed.");
-    await chrome.tabs.create({ url, active: false, openerTabId: tabId });
+    const { windowId } = await chrome.tabs.get(tabId);
+    await chrome.tabs.create({ url, active: false, openerTabId: tabId, windowId });
     return true;
   },
   async focusTab(_, tabId) {
@@ -69,6 +73,7 @@ const native = {
   },
   /** Tab tersembunyi tidak merender jawaban. Tampilkan tanpa merebut fokus jendela; hasilnya tab yang tadi aktif. */
   async wake(_, tabId) {
+    await placeTab(tabId, isOurs).catch(() => {});
     const { windowId } = await chrome.tabs.get(tabId);
     const [before] = await chrome.tabs.query({ active: true, windowId });
     await chrome.tabs.update(tabId, { active: true });
@@ -81,8 +86,7 @@ const native = {
     return true;
   },
   async closeTab(_, tabId) {
-    const { windowId } = await chrome.tabs.get(tabId);
-    if ((await chrome.tabs.query({ windowId })).length === 1) {
+    if (await closesBrowser(tabId)) {
       throw new Error("This is the only tab in that window; closing it would close the browser window. Let the user close it.");
     }
     setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 50); // beri waktu balasan terkirim
@@ -159,6 +163,8 @@ chrome.runtime.onConnect.addListener((port) => {
       let creds = msg.creds;
       if (creds) await chrome.storage.session.set({ [key(tabId)]: creds });
       else if (!s.ws) creds = (await chrome.storage.session.get(key(tabId)))[key(tabId)];
+      // Bila tidak bisa dipindahkan, tab tetap dipakai di tempatnya.
+      if (msg.creds) await placeTab(tabId, isOurs).catch(() => {});
       if (creds && sessions.get(tabId) === s) connect(tabId, creds);
     } else if (s.ws?.readyState === 1) {
       s.ws.send(JSON.stringify(msg));

@@ -335,7 +335,7 @@ if (artifacts) addArtifacts(r);
         remove: async (id) => { if (id === tabId) { closed.yes = true; onRemoved.fire(id); } else tabs.at(-1).open = false; },
         sendMessage: async (_, msg) => (msg.read === "usage" ? readUsagePage(msg) : { ready: true, chats: [{ id: "lama1", title: `hasil ${msg.query}`, date: "4w" }] }),
       },
-      windows: { update: async () => {} },
+      windows: { update: async () => {}, get: async (id) => ({ id, focused: false }), create: async () => ({ id: 2 }), getAll: async () => [{ id: 1 }] },
       downloads: {
         onCreated, onChanged,
         search: async ({ id, startedAfter }) =>
@@ -349,6 +349,7 @@ if (artifacts) addArtifacts(r);
       } },
     },
   };
+  background.importScripts = (f) => vm.runInContext(src(f), background);
   vm.runInNewContext(src("background.js"), background);
   window.chrome = { runtime: { id: "x", onMessage: event(), getManifest: () => MANIFEST, connect({ name }) {
     const toBg = event(), toPage = event();

@@ -134,6 +134,8 @@ Set these as environment variables in your agent's MCP config. For AI Studio, re
 | `GEMINI_MCP_FILE_ROOTS` | Folders files may be uploaded from, separated by `;` on Windows and `:` elsewhere. Default: any folder |
 | `GEMINI_MCP_SHOW_TABS` | Set to `0` to never bring the Google tab to the front. Some actions then fail in hidden tabs |
 
+The extension keeps the agent's tabs in a separate browser window without focus, so the tab you are looking at does not change. Your browser can still come to the front briefly when an agent connects, because the first tab is opened through the operating system. Leave the agent window open and do not minimize it. If answers stall while it is completely covered, keep a corner of it visible.
+
 ## Privacy and safety
 
 - The server listens only on `127.0.0.1`, on a random port, and accepts only its own extension with a one-time token.
@@ -145,7 +147,7 @@ Set these as environment variables in your agent's MCP config. For AI Studio, re
 ## Troubleshooting
 
 - **Not connected:** check that the extension is enabled in the browser that opened, and that you are signed in there.
-- **Nothing happens, or the answer is empty:** the browser window must not be minimized. Google's pages pause in hidden windows.
+- **Nothing happens, or the answer is empty:** the agent's browser window must not be minimized. Google's pages pause in hidden windows.
 - **Downloads do not start:** turn off "Ask where to save each file before downloading" and allow multiple downloads if the browser asks.
 - **Something on the page is not found:** ask the agent to run `gemini_diagnose` or `aistudio_diagnose`. If elements are missing, Google changed the page; please open an issue with that output, after removing your email address.
 - **After updating:** unpack the new release over the old folder, or run `git pull` and `npm ci` again. Then reload the extension in `chrome://extensions`, close old Google tabs and start a new agent session.
