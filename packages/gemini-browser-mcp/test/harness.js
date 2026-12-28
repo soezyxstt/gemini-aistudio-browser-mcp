@@ -319,7 +319,7 @@ if (artifacts) addArtifacts(r);
     chrome: {
       runtime: { onConnect },
       tabs: {
-        onRemoved,
+        onRemoved, onActivated: event(),
         create: async (o) => {
           if (o.url.includes("#mcpToken")) onOpenTab(o.url);
           else tabs.push({ ...o, open: true });

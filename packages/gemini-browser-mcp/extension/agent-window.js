@@ -8,6 +8,17 @@ async function agentWindow() {
   return chrome.windows.get(id).then((w) => w.id, () => null); // null bila sudah ditutup
 }
 
+// Urutan tab yang benar-benar ditampilkan. lastAccessed tidak cukup: tab latar yang belum
+// pernah dilihat memakai waktu pembuatannya.
+const SHOWN = "shownTabs";
+let noting = Promise.resolve();
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  noting = noting.then(async () => {
+    const past = (await chrome.storage.session.get(SHOWN))[SHOWN] ?? [];
+    await chrome.storage.session.set({ [SHOWN]: [tabId, ...past.filter((id) => id !== tabId)].slice(0, 50) });
+  }).catch(() => {});
+});
+
 let placing = Promise.resolve();
 /** Bergantian, supaya dua tab yang tersambung bersamaan tidak membuat dua jendela. */
 function placeTab(tabId, isOurs) {
@@ -25,8 +36,10 @@ async function moveToAgentWindow(tabId, isOurs) {
   const from = await chrome.windows.get(tab.windowId);
   if (tab.active) {
     // Kembali ke tab yang terakhir dilihat pengguna, bukan tab tetangga pilihan browser.
-    const last = users.filter((t) => t.lastAccessed).sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
-    if (last) await chrome.tabs.update(last.id, { active: true });
+    await noting;
+    const shown = (await chrome.storage.session.get(SHOWN))[SHOWN] ?? [];
+    const last = shown.find((id) => users.some((t) => t.id === id));
+    if (last !== undefined) await chrome.tabs.update(last, { active: true });
   }
   if (home === null) {
     const { id } = await chrome.windows.create({ tabId, focused: false });

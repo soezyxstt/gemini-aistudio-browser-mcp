@@ -424,7 +424,7 @@ function createBrowser(o) {
     },
     chrome: {
       runtime: { onConnect },
-      tabs: { onRemoved, create: async ({ url }) => { b.open(url); }, update: async (id) => {
+      tabs: { onRemoved, onActivated: event(), create: async ({ url }) => { b.open(url); }, update: async (id) => {
         if (!o.hidden) return;
         b.active = id;
         b.shown.push(id);
