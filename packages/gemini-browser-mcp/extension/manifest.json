@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gemini Browser MCP Bridge",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Connects a Gemini tab to a local MCP server.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp//tugFOGuWJXUqiLvstRpkT4kzTp51lSqAwCgNXFgKC86xb/SlNvTJaY6993SubRDycR09b/0msxnGeF7AFIDvk2YeFIBOsz7xSweGvF//kdmmw6oJnY4Gl/0zZGsopl/yFnWauOLsgxRnatI3/3FZDnyh3q6JdLB1Lckpirs/+dyb+xr0FjGN+gPrKHIT/Bp9MkCB5BHR1aN0rseeuv81wpQ178uRozhMLaSIwXvVs92nPEFGkugvEeNbN2dvTHVz4ptw2/FJ5Tms5UscjHJzaZfgkaS8U4ecQm5aNiAESztOBHKWyNfluHWV5WkCdhTgrxMPtrnmcMOTb0KJ/bQIDAQAB",

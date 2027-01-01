@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createRequire } from "node:module";
 import { ChatAccess } from "./access.js";
 import { Gemini } from "./gemini.js";
+import { describeJob, Jobs, timingLine, where } from "./jobs.js";
 
 const VERSION = createRequire(import.meta.url)("../package.json").version;
 const MAIN = "main";
@@ -38,8 +39,25 @@ function progress(extra) {
       .catch(() => {});
 }
 
-const listFiles = (results) =>
-  results.map((r) => `${r.kind}: ${r.path ?? `FAILED - ${r.error}`} | ${r.where}`).join("\n");
+const listFiles = ({ results, mapping, timing }) => [
+  ...results.map((r) => `${r.kind}: ${r.path ?? `FAILED - ${r.error}`} | ${where(r)}${r.warning ? `\nWARNING: ${r.warning}` : ""}`),
+  mapping && `mapping: ${mapping}`,
+  timingLine(timing),
+].filter(Boolean).join("\n");
+
+/** Langkah yang tepat bergantung pada sisi mana yang tertinggal. */
+function mismatch(extension) {
+  const head = `WARNING: Extension version ${extension}, server version ${VERSION}. Tools may fail or give wrong results until they match.`;
+  const [a, b] = [extension, VERSION].map((v) => v.split(".").map(Number));
+  const at = a.findIndex((n, i) => n !== b[i]);
+  if (a[at] > b[at]) return `${head} The server is older: ask the user to restart this agent session, so that the new server starts.`;
+  return `${head} The extension is older; ask the user to do this:\n` +
+    "1. Open chrome://extensions in the browser profile that is signed in to Gemini.\n" +
+    '2. On the card "Gemini Browser MCP Bridge", click the round reload arrow. The card must then show version ' + `${VERSION}; ` +
+    "if it does not, the extension was loaded from another folder: update that folder, or remove the card and use Load unpacked on this version's extension folder.\n" +
+    "3. Close the Gemini tabs that this server opened.\n" +
+    "Then call open_gemini_browser_connection again.";
+}
 
 function format(r) {
   if (r.status === "none") return text("There is no response in this chat yet.");
@@ -59,6 +77,7 @@ function format(r) {
 
 export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, accounts = [0, 1, 2, 3, 4, 5], ...timing }) {
   const access = new ChatAccess();
+  const jobs = new Jobs();
   const main = bridge.channel(MAIN);
   const tabs = new Map([[MAIN, new Gemini(main, access, timing)]]);
   const gemini = tabs.get(MAIN);
@@ -160,7 +179,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
 
   async function versionNote() {
     const v = await main.call("version").catch(() => "unknown");
-    return v === VERSION ? "" : `Extension version ${v}, server version ${VERSION}. Reload the extension in chrome://extensions, then reload the tab of Gemini.`;
+    return v === VERSION ? "" : mismatch(v);
   }
 
   const server = new McpServer(
@@ -339,7 +358,7 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
     "gemini_download",
     {
       description:
-        "Download generated videos, music, images and Canvas files from Gemini's latest reply, or from an older one with reply or all_replies. Each line of the result ends with the reply and position of that file; match files by these, not by file name. For many files, make one call per reply to stay within your tool timeout. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
+        "Download generated videos, music, images and Canvas files from Gemini's latest reply, or from an older one with reply or all_replies. Each file line of the result ends with its reply and position. With output_dir, files are named like reply-2_pos-3_<caption>.jpg, where the caption is a file name written next to the result in the chat, if there is a clear one, and mapping.json in that folder lists file, reply, position, kind, caption and sha256. For many files set background, which returns a job id at once: pass job to see its progress, and job with resume to fetch only what is missing, also after a restart. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
       inputSchema: {
         kinds: z.array(z.enum(["video", "audio", "canvas", "image"])).default([])
           .describe("Which results to download; empty means all"),
@@ -349,15 +368,28 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
         position: z.number().int().min(1).max(1000).optional()
           .describe("Only the result at this position in a reply, as shown by gemini_read_chat; 1 is the first"),
         output_dir: z.string().optional()
-          .describe("Absolute folder to move the files into; default is the browser's download folder"),
+          .describe("Absolute folder to move the files into; default is the browser's download folder, with the names Gemini gives"),
         format: z.string().trim().min(1).max(20).optional()
           .describe("Preferred format when Gemini offers several, e.g. 'md', 'mp3'"),
         wait_seconds: z.number().min(0).max(600).default(30).describe("Maximum wait for a result to appear"),
+        background: z.boolean().default(false)
+          .describe("Return a job id at once and download in the background. The tab stays busy until the job ends; gemini_stop ends it early"),
+        job: z.string().regex(/^dl-[0-9a-f]{8}$/).optional()
+          .describe("Show the progress of this background job; the other settings are ignored"),
+        resume: z.boolean().default(false)
+          .describe("With job: continue it in the background and fetch only missing files. Opens its chat if needed, with the same user approval as gemini_open_chat"),
         tab: TAB,
       },
     },
-    guard(async ({ kinds, reply, all_replies, position, output_dir, format, wait_seconds, tab }, extra) => {
-      const results = await (await useTab(tab)).download({
+    guard(async ({ kinds, reply, all_replies, position, output_dir, format, wait_seconds, background, job: id, resume, tab }, extra) => {
+      if (resume && !id) return text("Set job to the id of the job to resume.", true);
+      if (id) {
+        const job = await jobs.get(id);
+        if (!resume || job.state === "complete") return text(describeJob(job), job.state === "failed");
+        if (job.state.startsWith("running")) return text(describeJob(job), true);
+        return text(describeJob(await (await useTab(tab)).background(jobs, null, job)));
+      }
+      const what = {
         kinds,
         reply,
         allReplies: all_replies,
@@ -365,9 +397,11 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
         format,
         outputDir: output_dir,
         waitMs: wait_seconds * 1000,
-        onProgress: progress(extra),
-      });
-      return text(listFiles(results), results.every((r) => r.error));
+      };
+      const g = await useTab(tab);
+      if (background) return text(describeJob(await g.background(jobs, what)));
+      const out = await g.download({ ...what, onProgress: progress(extra) });
+      return text(listFiles(out), out.results.every((r) => r.error));
     }),
   );
 
@@ -409,10 +443,10 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
         newChat: true, tool: media.tool, options, files, waitMs: wait_seconds * 1000, onProgress,
       });
       try {
-        const results = await g.download({
-          kinds: [media.kind], format: fileFormat, outputDir: output_dir, waitMs: Math.max(0, end - Date.now()), onProgress,
+        const out = await g.download({
+          kinds: [media.kind], format: fileFormat, outputDir: output_dir, waitMs: Math.max(0, end - Date.now()), onProgress, newChat: true,
         });
-        return text(`${listFiles(results)}\nurl: ${r.url}`, results.every((x) => x.error));
+        return text(`${listFiles(out)}\nurl: ${r.url}`, out.results.every((x) => x.error));
       } catch (e) {
         // Biasanya Gemini menjelaskan alasannya di jawaban, misalnya batas kuota.
         return text(`${e.message}\nstatus: ${r.status}\nurl: ${r.url}\n\n${r.text}`, true);
@@ -423,10 +457,10 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   server.registerTool(
     "gemini_stop",
     {
-      description: "Stop the reply, task or research that Gemini is working on. Can run while gemini_ask is waiting.",
+      description: "Stop the reply, task or research that Gemini is working on. Can run while gemini_ask is waiting. If the tab runs a background download, ends that after the current file instead.",
       inputSchema: { tab: TAB },
     },
-    guard(async ({ tab }) => text((await (await useTab(tab)).stop()) ? "stopped" : "Nothing is running.")),
+    guard(async ({ tab }) => text(await (await useTab(tab)).stop())),
   );
 
   server.registerTool(
@@ -473,15 +507,28 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   server.registerTool(
     "gemini_read_chat",
     {
-      description: "Read the messages of the open chat, not just the latest reply. Loads older messages first, which takes some seconds in a long chat. Each Gemini reply shows its number and the position of its images, videos and files, for gemini_download.",
-      inputSchema: { last: z.number().int().min(1).max(100).default(20).describe("How many messages, newest last"), tab: TAB },
+      description: "Read the messages of the open chat, not just the latest reply. Loads older messages first, which takes some seconds in a long chat. Each Gemini reply shows its number and the position of its images, videos and files, for gemini_download. For one part of a long chat use turns or search; to keep a whole long chat use gemini_export_chat, because its text can exceed your tool result limit.",
+      inputSchema: {
+        last: z.number().int().min(1).max(100).default(20).describe("How many messages, newest last; ignored with turns or search"),
+        turns: z.string().regex(/^\d{1,5}(-\d{1,5})?$/).optional()
+          .describe("One message or a range, e.g. '12' or '12-15'. Turns count every message, yours and Gemini's, from the start of the chat"),
+        search: z.string().trim().min(1).max(200).optional()
+          .describe("Find this text, ignoring case, and return short snippets with turn numbers instead of whole messages. Combine with turns to search a range"),
+        tab: TAB,
+      },
       annotations: { readOnlyHint: true },
     },
-    guard(async ({ last, tab }) => {
-      const { total, whole, messages } = await (await useTab(tab)).messages(last);
-      return text(`messages: ${messages.length} of ${total} loaded\n${whole ? "" : "note: older messages could not all be loaded, so replies are not numbered\n"}\n` +
-        messages.map((m) => `[${m.role}]${m.note ? ` ${m.note}` : ""}\n${m.text}`).join("\n\n"));
-    }),
+    guard(async ({ last, turns, search, tab }) => text(await (await useTab(tab)).read({ last, turns, query: search }))),
+  );
+
+  server.registerTool(
+    "gemini_export_chat",
+    {
+      description:
+        "Save all messages of the open chat to a new Markdown file, loading older messages first. Returns a short summary and the list of turns, not the text. Never overwrites a file. Open the chat with gemini_open_chat first.",
+      inputSchema: { path: z.string().trim().min(1).max(1000).describe("Absolute path of the new .md file"), tab: TAB },
+    },
+    guard(async ({ path, tab }) => text(await (await useTab(tab)).exportChat(path))),
   );
 
   return server;

@@ -132,6 +132,7 @@ Set these as environment variables in your agent's MCP config. For AI Studio, re
 | `GEMINI_MCP_APP_URL` | Start address, for example `https://gemini.google.com/u/1/app` to use the second account by default |
 | `GEMINI_MCP_ACCOUNTS` | Account positions the server may open when looking for an email, for example `0,1`. Others are never opened. Default: 0 to 5 |
 | `GEMINI_MCP_FILE_ROOTS` | Folders files may be uploaded from, separated by `;` on Windows and `:` elsewhere. Default: any folder |
+| `GEMINI_MCP_STATE_DIR` | Gemini only: folder for the records of background downloads. Default: `.gemini-browser-mcp` in your home folder |
 | `GEMINI_MCP_SHOW_TABS` | Set to `0` to never bring the Google tab to the front. Some actions then fail in hidden tabs |
 
 The extension keeps the agent's tabs in a separate browser window without focus, so the tab you are looking at does not change. Your browser can still come to the front briefly when an agent connects, because the first tab is opened through the operating system. Leave the agent window open and do not minimize it. If answers stall while it is completely covered, keep a corner of it visible.

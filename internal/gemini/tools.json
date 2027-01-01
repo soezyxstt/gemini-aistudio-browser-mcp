@@ -258,7 +258,7 @@
   },
   {
    "name": "gemini_download",
-   "description": "Download generated videos, music, images and Canvas files from Gemini's latest reply, or from an older one with reply or all_replies. Each line of the result ends with the reply and position of that file; match files by these, not by file name. For many files, make one call per reply to stay within your tool timeout. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
+   "description": "Download generated videos, music, images and Canvas files from Gemini's latest reply, or from an older one with reply or all_replies. Each file line of the result ends with its reply and position. With output_dir, files are named like reply-2_pos-3_<caption>.jpg, where the caption is a file name written next to the result in the chat, if there is a clear one, and mapping.json in that folder lists file, reply, position, kind, caption and sha256. For many files set background, which returns a job id at once: pass job to see its progress, and job with resume to fetch only what is missing, also after a restart. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
    "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -295,7 +295,7 @@
       "maximum": 1000
      },
      "output_dir": {
-      "description": "Absolute folder to move the files into; default is the browser's download folder",
+      "description": "Absolute folder to move the files into; default is the browser's download folder, with the names Gemini gives",
       "type": "string"
      },
      "format": {
@@ -310,6 +310,21 @@
       "type": "number",
       "minimum": 0,
       "maximum": 600
+     },
+     "background": {
+      "default": false,
+      "description": "Return a job id at once and download in the background. The tab stays busy until the job ends; gemini_stop ends it early",
+      "type": "boolean"
+     },
+     "job": {
+      "description": "Show the progress of this background job; the other settings are ignored",
+      "type": "string",
+      "pattern": "^dl-[0-9a-f]{8}$"
+     },
+     "resume": {
+      "default": false,
+      "description": "With job: continue it in the background and fetch only missing files. Opens its chat if needed, with the same user approval as gemini_open_chat",
+      "type": "boolean"
      },
      "tab": {
       "default": "main",
@@ -426,7 +441,7 @@
   },
   {
    "name": "gemini_stop",
-   "description": "Stop the reply, task or research that Gemini is working on. Can run while gemini_ask is waiting.",
+   "description": "Stop the reply, task or research that Gemini is working on. Can run while gemini_ask is waiting. If the tab runs a background download, ends that after the current file instead.",
    "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -524,17 +539,28 @@
   },
   {
    "name": "gemini_read_chat",
-   "description": "Read the messages of the open chat, not just the latest reply. Loads older messages first, which takes some seconds in a long chat. Each Gemini reply shows its number and the position of its images, videos and files, for gemini_download.",
+   "description": "Read the messages of the open chat, not just the latest reply. Loads older messages first, which takes some seconds in a long chat. Each Gemini reply shows its number and the position of its images, videos and files, for gemini_download. For one part of a long chat use turns or search; to keep a whole long chat use gemini_export_chat, because its text can exceed your tool result limit.",
    "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
      "last": {
       "default": 20,
-      "description": "How many messages, newest last",
+      "description": "How many messages, newest last; ignored with turns or search",
       "type": "integer",
       "minimum": 1,
       "maximum": 100
+     },
+     "turns": {
+      "description": "One message or a range, e.g. '12' or '12-15'. Turns count every message, yours and Gemini's, from the start of the chat",
+      "type": "string",
+      "pattern": "^\\d{1,5}(-\\d{1,5})?$"
+     },
+     "search": {
+      "description": "Find this text, ignoring case, and return short snippets with turn numbers instead of whole messages. Combine with turns to search a range",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
      },
      "tab": {
       "default": "main",
@@ -546,6 +572,34 @@
    },
    "annotations": {
     "readOnlyHint": true
+   },
+   "execution": {
+    "taskSupport": "forbidden"
+   }
+  },
+  {
+   "name": "gemini_export_chat",
+   "description": "Save all messages of the open chat to a new Markdown file, loading older messages first. Returns a short summary and the list of turns, not the text. Never overwrites a file. Open the chat with gemini_open_chat first.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Absolute path of the new .md file"
+     },
+     "tab": {
+      "default": "main",
+      "description": "Browser tab to use. Give each parallel chat its own name; it opens on first use (max 4)",
+      "type": "string",
+      "pattern": "^[\\w-]{1,20}$"
+     }
+    },
+    "required": [
+     "path"
+    ]
    },
    "execution": {
     "taskSupport": "forbidden"

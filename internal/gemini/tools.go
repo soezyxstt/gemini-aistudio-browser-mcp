@@ -3,6 +3,7 @@ package gemini
 import (
 	_ "embed"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,11 +55,41 @@ func format(r reply) mcp.Result {
 	return mcp.Text(strings.Join(meta, "\n") + "\n\n" + r.S("text"))
 }
 
+// mismatch explains what to do when the extension and this server differ. The steps depend
+// on which of them is behind.
+func mismatch(extension, server string) string {
+	head := fmt.Sprintf("WARNING: Extension version %s, server version %s. Tools may fail or give wrong results until they match.", extension, server)
+	if newer(extension, server) {
+		return head + " The server is older: ask the user to restart this agent session, so that the new server starts."
+	}
+	return head + " The extension is older; ask the user to do this:\n" +
+		"1. Open chrome://extensions in the browser profile that is signed in to Gemini.\n" +
+		`2. On the card "Gemini Browser MCP Bridge", click the round reload arrow. The card must then show version ` + server + "; " +
+		"if it does not, the extension was loaded from another folder: update that folder, or remove the card and use Load unpacked on this version's extension folder.\n" +
+		"3. Close the Gemini tabs that this server opened.\n" +
+		"Then call open_gemini_browser_connection again."
+}
+
+func newer(a, b string) bool {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range min(len(x), len(y)) {
+		if x[i] == y[i] {
+			continue
+		}
+		m, bad := strconv.Atoi(x[i])
+		n, _ := strconv.Atoi(y[i])
+		return bad == nil && m > n
+	}
+	return false
+}
+
 func pretty(v any) mcp.Result { return mcp.Text(js.Pretty(v)) }
 
 // Handlers returns the tools of one server.
 func Handlers(c hub.Config, timing Timing, showTabs bool) map[string]mcp.Handler {
 	access := hub.NewAccess()
+	store := &jobs{live: map[string]*job{}}
+	c.Mismatch = func(extension string) string { return mismatch(extension, c.Version) }
 	h := hub.New(c, func(ch *bridge.Channel) *Gemini { return newGemini(ch, access, timing, showTabs) })
 	tab := func(a js.V) *Gemini { return h.Tab(a.S("tab")) }
 
@@ -129,15 +160,7 @@ func Handlers(c hub.Config, timing Timing, showTabs bool) map[string]mcp.Handler
 		},
 
 		"gemini_download": func(a js.V, p mcp.Progress) mcp.Result {
-			what := selection{kinds: a.Get("kinds").Strings(), allReplies: a.T("all_replies")}
-			if a.Has("reply") {
-				what.reply = int(a.N("reply"))
-			}
-			if a.Has("position") {
-				what.position = int(a.N("position"))
-			}
-			saved := tab(a).download(what, a.S("format"), a.S("output_dir"), seconds(a.Get("wait_seconds")), p)
-			return mcp.Result{Text: hub.ListSaved(saved), IsError: hub.AllFailed(saved)}
+			return downloadTool(store, func() *Gemini { return tab(a) }, a, p)
 		},
 
 		"gemini_get_response": func(a js.V, p mcp.Progress) mcp.Result {
@@ -151,21 +174,20 @@ func Handlers(c hub.Config, timing Timing, showTabs bool) map[string]mcp.Handler
 			r := g.ask(a.S("prompt"), request{
 				newChat: true, tool: m.tool, options: a.Get("options").Obj(), files: a.Get("files").Strings(), wait: wait,
 			}, p)
-			var saved []hub.Saved
+			var out outcome
 			if err := js.Try(func() {
-				saved = g.download(selection{kinds: []string{m.kind}}, a.S("format"), a.S("output_dir"), max(0, time.Until(end)), p)
+				out = g.download(selection{
+					kinds: []string{m.kind}, format: a.S("format"), outputDir: a.S("output_dir"), wait: max(0, time.Until(end)), newChat: true,
+				}, p)
 			}); err != nil {
 				// Gemini usually explains why in its reply, for example a usage limit.
 				return mcp.Error(fmt.Sprintf("%s\nstatus: %s\nurl: %s\n\n%s", err, r.status, r.S("url"), r.S("text")))
 			}
-			return mcp.Result{Text: hub.ListSaved(saved) + "\nurl: " + r.S("url"), IsError: hub.AllFailed(saved)}
+			return out.result("\nurl: " + r.S("url"))
 		},
 
 		"gemini_stop": func(a js.V, _ mcp.Progress) mcp.Result {
-			if tab(a).stop() {
-				return mcp.Text("stopped")
-			}
-			return mcp.Text("Nothing is running.")
+			return mcp.Text(tab(a).stop())
 		},
 
 		"gemini_close_tab": func(a js.V, _ mcp.Progress) mcp.Result { return h.CloseTab(a.S("tab")) },
@@ -183,13 +205,11 @@ func Handlers(c hub.Config, timing Timing, showTabs bool) map[string]mcp.Handler
 		},
 
 		"gemini_read_chat": func(a js.V, _ mcp.Progress) mcp.Result {
-			all, whole := tab(a).messages()
-			shown, text := hub.Messages(all, int(a.N("last")))
-			note := ""
-			if !whole {
-				note = "note: older messages could not all be loaded, so replies are not numbered\n"
-			}
-			return mcp.Text(fmt.Sprintf("messages: %d of %d loaded\n%s\n%s", shown, len(all), note, text))
+			return mcp.Text(tab(a).read(int(a.N("last")), a.S("turns"), a.S("search")))
+		},
+
+		"gemini_export_chat": func(a js.V, _ mcp.Progress) mcp.Result {
+			return mcp.Text(tab(a).export(a.S("path")))
 		},
 	}
 }

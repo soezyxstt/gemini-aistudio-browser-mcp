@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { copyFile, mkdir, open, unlink } from "node:fs/promises";
+import { mkdir, open } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { checkFiles, mimeOf } from "./files.js";
+import { addToMapping, clearName, moveInto, realExt, sha256 } from "./saved.js";
+import { checkExport, heading, pick, search, writeExport } from "./turns.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const same = (a, b) => (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
@@ -16,6 +18,7 @@ export class Gemini {
   #busy = false;
   #lit = false; // tab sedang sengaja ditampilkan
   #fresh = false; // prompt pertama sudah dikirim di chat baru, ID-nya belum terbaca
+  #job = null; // unduhan latar belakang yang sedang berjalan di tab ini
 
   constructor(bridge, access, { pollMs = 700, downloadStartMs = 60_000, confirmMs = 10_000, readyMs = 12_000, peekMs = 15_000, showTabs = true } = {}) {
     this.showTabs = showTabs;
@@ -30,6 +33,9 @@ export class Gemini {
   }
 
   async #exclusive(fn) {
+    if (this.#job) {
+      throw new Error(`This Gemini tab is busy with download job ${this.#job.id}. Check it with gemini_download {"job": "${this.#job.id}"}, end it with gemini_stop, or use another "tab".`);
+    }
     if (this.#busy) throw new Error('This Gemini tab is still busy with another command. Wait, or use another "tab" for parallel chats.');
     this.#busy = true;
     try {
@@ -98,12 +104,24 @@ export class Gemini {
     return this.#shown(() => this.#newChat());
   }
 
-  /** Mencatat chat buatan sesi ini, dan meminta izin untuk chat lain. */
+  /** Mencatat chat buatan sesi ini, dan meminta izin untuk chat lain. Hasilnya ID chat itu. */
   async #authorize() {
     const id = (await this.status()).conversationId;
-    if (!id) return;
+    if (!id) return null;
     this.#claim(id);
     await this.access.requireChat(this.bridge, id);
+    return id;
+  }
+
+  /** Izin berlaku untuk chat tertentu, sedangkan pengguna bisa berpindah chat di tengah pekerjaan. */
+  async #sameChat(id) {
+    const now = (await this.status()).conversationId;
+    if (now === id) return id;
+    if (!id) {
+      this.#claim(now);
+      if (this.access.isAllowed(now)) return now;
+    }
+    throw new Error("The tab now shows another chat. Open the chat again with gemini_open_chat, then retry.");
   }
 
   #claim(id) {
@@ -115,40 +133,63 @@ export class Gemini {
   async openChat(ref) {
     const id = ref.match(/(?:\/app\/)?([\w-]+)\/?(?:[?#].*)?$/)?.[1];
     if (!id) throw new Error("Chat ID not recognized.");
+    return this.#shown(() => this.#openChat(id));
+  }
+
+  async #openChat(id) {
+    this.#claim((await this.status()).conversationId);
+    await this.access.requireChat(this.bridge, id);
+    await this.#requireCleanComposer();
+    this.#fresh = false;
+    await this.#call("openChat", { id });
+    await this.#until(
+      async () => {
+        // Halaman bisa dimuat ulang penuh, jadi galat sementara diabaikan.
+        const s = await this.#call("status", {}, 2_000).catch(() => null);
+        return s?.conversationId === id && s.responseCount > 0 && s.editorReady;
+      },
+      25_000,
+      "The chat did not open. It may have been deleted or belong to another account.",
+    );
+    return id;
+  }
+
+  /** Semua pesan chat yang terbuka, bernomor bila seluruh chat termuat. */
+  #messages() {
     return this.#shown(async () => {
-      this.#claim((await this.status()).conversationId);
-      await this.access.requireChat(this.bridge, id);
-      await this.#requireCleanComposer();
-      this.#fresh = false;
-      await this.#call("openChat", { id });
-      await this.#until(
-        async () => {
-          // Halaman bisa dimuat ulang penuh, jadi galat sementara diabaikan.
-          const s = await this.#call("status", {}, 2_000).catch(() => null);
-          return s?.conversationId === id && s.responseCount > 0 && s.editorReady;
-        },
-        25_000,
-        "The chat did not open. It may have been deleted or belong to another account.",
-      );
-      return id;
+      const id = await this.#authorize();
+      const whole = await this.#loadAll();
+      const messages = await this.#call("messages");
+      await this.#sameChat(id);
+      let n = 0;
+      messages.forEach((m, i) => {
+        if (whole) m.turn = i + 1;
+        if (whole && m.role === "gemini") m.reply = ++n;
+      });
+      const title = id && (await this.#call("chatTitles", { ids: [id] }))[0]?.title;
+      const url = `https://gemini.google.com/app${id ? `/${id}` : ""}`;
+      return { whole, messages, url, title: title?.replace(/\s+/g, " ").trim() || "Gemini chat" };
     });
   }
 
-  messages(limit) {
-    return this.#shown(async () => {
-      await this.#authorize();
-      const whole = await this.#loadAll();
-      const all = await this.#call("messages");
-      let n = 0;
-      for (const m of all) {
-        if (m.role !== "gemini") continue;
-        n++;
-        const notes = whole ? [`reply ${n}`] : [];
-        if (m.media?.length) notes.push(`media: ${m.media.map((kind, i) => `${i + 1} ${kind}`).join(", ")}`);
-        m.note = notes.join(" | ");
-      }
-      return { total: all.length, whole, messages: all.slice(-limit) };
-    });
+  /** Teks untuk gemini_read_chat: pesan terakhir, rentang tertentu, atau hasil pencarian. */
+  async read({ last, turns, query }) {
+    const { whole, messages: all } = await this.#messages();
+    if (turns && !whole) throw new Error("The chat is too long to load completely, so its turns cannot be numbered. Use last or search.");
+    const note = whole ? "" : "note: older messages could not all be loaded, so replies are not numbered\n";
+    const chosen = turns ? pick(all, turns) : all;
+    if (query) return note + search(chosen, query);
+    const shown = turns ? chosen : all.slice(-last);
+    // Tanpa turns, bentuk keluarannya tetap seperti versi lama.
+    const head = (m) => (turns ? heading(m) : heading({ ...m, turn: 0 }).replace("] | ", "] "));
+    return `messages: ${shown.length} of ${all.length} loaded\n${note}\n${shown.map((m) => `${head(m)}\n${m.text}`).join("\n\n")}`;
+  }
+
+  async exportChat(file) {
+    await checkExport(file);
+    const chat = await this.#messages();
+    if (!chat.messages.length) throw new Error("There are no messages in this chat.");
+    return writeExport(file, chat);
   }
 
   /** Memuat pesan lama sampai tidak bertambah lagi. Hasilnya false bila waktunya habis. */
@@ -198,8 +239,12 @@ export class Gemini {
 
   /** Tidak memakai kunci: harus bisa menghentikan gemini_ask yang sedang menunggu. */
   async stop() {
+    if (this.#job) {
+      this.#job.stop = true;
+      return `stopping download job ${this.#job.id} after the current file`;
+    }
     await this.#authorize();
-    if (!(await this.status()).generating) return false;
+    if (!(await this.status()).generating) return "Nothing is running.";
     await this.#until(
       async () => {
         // Deep Research menampilkan dialog konfirmasi; panggilan berikutnya menekannya.
@@ -210,7 +255,7 @@ export class Gemini {
       10_000,
       "Gemini has not stopped yet. Check its tab.",
     );
-    return true;
+    return "stopped";
   }
 
   async #temporary() {
@@ -712,28 +757,113 @@ export class Gemini {
     let replies = [{ media: await this.#call("artifacts") }];
     let final = false;
     if (reply || allReplies) {
-      replies = (await this.#call("messages")).filter((m) => m.role === "gemini").map((m, i) => ({ reply: i + 1, media: m.media }));
+      replies = (await this.#call("messages")).filter((m) => m.role === "gemini").map((m, i) => ({ ...m, reply: i + 1 }));
       if (reply > replies.length) throw new Error(`Reply ${reply} does not exist; this chat has ${replies.length}.`);
       final = reply < replies.length;
       if (reply) replies = [replies[reply - 1]];
     }
-    const targets = replies.flatMap((r) => r.media.map((kind, index) => ({ kind, index, reply: r.reply })))
-      .filter((t) => (!kinds.length || kinds.includes(t.kind)) && (!position || t.index === position - 1));
+    const targets = replies.flatMap((r) => r.media.map((kind, index) =>
+      ({ kind, index, reply: r.reply, position: index + 1, caption: r.captions?.[index] ?? null })))
+      .filter((t) => (!kinds.length || kinds.includes(t.kind)) && (!position || t.position === position));
     return { targets, final };
   }
 
+  /** Nomor jawaban terakhir, untuk nama berkas. Null bila chat tidak termuat seluruhnya. */
+  async #lastReply(newChat) {
+    const whole = newChat || (await this.#awake(() => this.#loadAll()).catch(() => false));
+    return whole ? (await this.#call("messages")).filter((m) => m.role === "gemini").length : null;
+  }
+
   /** Mengunduh hasil, bawaannya dari jawaban terakhir. Kegagalan satu berkas tidak membatalkan yang lain. */
-  download({ kinds = [], reply, allReplies = false, position, format, outputDir, waitMs = 0, onProgress } = {}) {
+  download(what) {
     return this.#exclusive(async () => {
-      if (outputDir && !path.isAbsolute(outputDir)) throw new Error("output_dir must be an absolute path.");
-      if (reply && allReplies) throw new Error("Set reply or all_replies, not both.");
-      await this.#authorize();
+      checkDownload(what);
+      const chat = await this.#authorize();
+      const timing = {};
+      const out = { results: [], timing };
+      await this.#downloadAll({ ...what, chat, timing }, {
+        done: (item) => out.results.push(item),
+        mapping: (file) => { out.mapping = file; },
+      });
+      return out;
+    });
+  }
+
+  /**
+   * Unduhan latar belakang. Izin chat diminta sebelum tugasnya dibuat, dan tab ini tetap
+   * dipakai tugas itu sampai selesai. Dengan job, hanya berkas yang belum ada yang diambil.
+   */
+  background(jobs, what, job) {
+    return new Promise((started, failed) => {
+      this.#exclusive(async () => {
+        const again = !!job;
+        if (job) {
+          if (!job.chat) throw new Error("This job belongs to a chat that cannot be opened again. Start a new download instead.");
+          // Lewat jalur yang sama dengan gemini_open_chat, termasuk kartu izinnya.
+          if ((await this.status()).conversationId !== job.chat) await this.#awake(() => this.#openChat(job.chat));
+          await this.#authorize();
+          await jobs.begin(job);
+        } else {
+          checkDownload(what);
+          job = await jobs.create({ chat: await this.#authorize(), what });
+        }
+        this.#job = job;
+        job.stop = false;
+        started(job);
+        const before = job.items;
+        const key = (i) => `${i.reply}/${i.position}/${i.kind}`;
+        try {
+          await this.#downloadAll({ ...job.what, chat: job.chat, timing: job.timing, numbered: true, waitMs: again ? 0 : job.what.waitMs }, {
+            stopped: () => job.stop,
+            chat: (id) => { job.chat = id; },
+            listed: async (targets) => {
+              const old = new Map(before.map((i) => [key(i), i]));
+              job.items = targets.map((t) => {
+                const i = old.get(key(t));
+                old.delete(key(t));
+                return i?.state === "saved" && existsSync(i.path) ? i : { kind: t.kind, reply: t.reply, position: t.position, state: "waiting" };
+              });
+              for (const i of old.values()) {
+                job.items.push(i.state === "saved" ? i : { ...i, state: "failed", error: "This result is no longer in the chat." });
+              }
+              // "Jawaban terakhir" bisa berubah sebelum tugas dilanjutkan, jadi nomornya dicatat.
+              if (!job.what.allReplies) job.what.reply = targets[0].reply;
+              await jobs.save(job);
+            },
+            skip: (t) => job.items.some((i) => key(i) === key(t) && i.state === "saved"),
+            done: async (r) => {
+              const i = job.items.find((x) => key(x) === key(r));
+              delete i.error;
+              Object.assign(i, r.error ? { state: "failed", error: r.error } : { state: "saved", path: r.path });
+              await jobs.save(job).catch(() => {});
+            },
+            mapping: (file) => { job.mapping = file; },
+          });
+          const whole = job.items.every((i) => i.state === "saved");
+          await jobs.end(job, whole ? "complete" : job.stop ? "stopped" : "incomplete");
+        } catch (e) {
+          await jobs.end(job, "failed", e.message);
+        } finally {
+          this.#job = null;
+        }
+      }).catch(failed);
+    });
+  }
+
+  async #downloadAll({ kinds, reply, allReplies, position, format, outputDir, waitMs = 0, onProgress, chat, timing, numbered, newChat }, on) {
+    const started = Date.now();
+    const spend = (name, since) => { timing[name] = (timing[name] ?? 0) + Date.now() - since; };
+    const tooLong = "The chat is too long to load completely, so its replies cannot be numbered. Nothing was downloaded.";
+    try {
       // Nomor jawaban dihitung dari atas, jadi hanya benar bila seluruh chat sudah termuat.
-      if ((reply || allReplies) && !(await this.#awake(() => this.#loadAll()))) {
-        throw new Error("The chat is too long to load completely, so its replies cannot be numbered. Nothing was downloaded.");
+      if (reply || allReplies) {
+        const since = Date.now();
+        if (!(await this.#awake(() => this.#loadAll()))) throw new Error(tooLong);
+        spend("load", since);
       }
       // Video dan musik bisa muncul lama setelah teks jawaban selesai.
-      const end = Date.now() + waitMs;
+      const waiting = Date.now();
+      const end = waiting + waitMs;
       let targets;
       let peeked = 0;
       for (;;) {
@@ -743,32 +873,70 @@ export class Gemini {
         }
         const now = await this.#targets({ kinds, reply, allReplies, position });
         targets = now.targets;
-        if (targets.length || now.final || Date.now() >= end) break;
+        if (targets.length || now.final || Date.now() >= end || on.stopped?.()) break;
         await onProgress?.("Waiting for a result from Gemini");
         await sleep(this.pollMs);
       }
+      spend("wait", waiting);
       if (!targets.length) {
         const where = reply ? `reply ${reply}` : allReplies ? "this chat" : "the last response";
         throw new Error(`No ${kinds.join("/") || "file"} to download ${position ? `at position ${position} ` : ""}in ${where} yet.`);
       }
+      const latest = !reply && !allReplies;
+      if (latest && (outputDir || numbered)) {
+        const since = Date.now();
+        const n = await this.#lastReply(newChat);
+        if (!n && numbered) throw new Error(tooLong);
+        if (n) ({ targets } = await this.#targets({ kinds, reply: n, position }));
+        spend("load", since);
+      }
+      chat = await this.#sameChat(chat);
+      on.chat?.(chat);
+      await on.listed?.(targets);
       if (outputDir) await mkdir(outputDir, { recursive: true });
-      const results = [];
       for (const t of targets) {
-        const at = { kind: t.kind, where: `${t.reply ? `reply ${t.reply}` : "latest reply"}, position ${t.index + 1}` };
+        if (on.stopped?.()) break;
+        if (on.skip?.(t)) continue;
+        const item = { kind: t.kind, reply: t.reply, position: t.position, latest };
         try {
-          const file = await oneAtATime(() => this.#awake(() => this.#downloadOne(t, format, onProgress)));
-          results.push({ ...at, path: outputDir ? await moveInto(file, outputDir) : file });
+          const queued = Date.now();
+          const file = await oneAtATime(() => this.#awake(async () => {
+            chat = await this.#sameChat(chat);
+            spend("show", queued);
+            return this.#downloadOne(t, format, onProgress, spend);
+          }));
+          const since = Date.now();
+          item.path = outputDir ? await moveInto(file, outputDir, clearName(t, await realExt(file))) : file;
+          timing.files = (timing.files ?? 0) + 1;
+          if (outputDir) {
+            try {
+              on.mapping?.(await addToMapping(outputDir, {
+                file: path.basename(item.path), reply: t.reply ?? null, position: t.position, kind: t.kind,
+                caption: t.caption, sha256: await sha256(item.path),
+              }));
+            } catch (e) {
+              item.warning = `The file was saved, but mapping.json was not updated: ${e.message}`;
+            }
+          }
+          spend("save", since);
         } catch (e) {
-          results.push({ ...at, error: e.message });
+          item.error = e.message;
         } finally {
           await this.#call("menuClose").catch(() => {});
         }
+        await on.done(item);
       }
-      return results;
-    });
+    } finally {
+      spend("total", started);
+    }
   }
 
-  async #downloadOne({ kind, index, reply }, format, onProgress) {
+  async #downloadOne({ kind, index, reply }, format, onProgress, spend) {
+    let mark = Date.now();
+    const step = (name) => {
+      spend(name, mark);
+      mark = Date.now();
+    };
     // The browser stamps downloads with its own clock, which can run some milliseconds behind.
     const since = new Date(Date.now() - 250).toISOString();
     let viaMenu = kind === "video" && (await this.#call("downloadMenu", { reply }));
@@ -796,7 +964,10 @@ export class Gemini {
             if (found) return found;
             const r = await this.#call("downloadPick", { format: viaMenu ? undefined : format });
             if (r.options.length) options = r.options;
-            if (r.clicked) viaMenu = false;
+            if (r.clicked) {
+              viaMenu = false;
+              step("menu");
+            }
             // Menu jawaban tidak memuat perintah unduh: coba tombol pada videonya.
             if (viaMenu && Date.now() >= fallbackAt) {
               viaMenu = false;
@@ -820,6 +991,7 @@ export class Gemini {
           );
         });
 
+    step("prepare");
     const done = await this.#until(
       async () => {
         const s = await this.#call("downloadState", { id });
@@ -831,6 +1003,7 @@ export class Gemini {
       300_000,
       `The ${kind} download has not finished. Check chrome://downloads, including any "Save as" dialog.`,
     );
+    step("transfer");
     return done.filename;
   }
 }
@@ -849,21 +1022,9 @@ function oneVisible(fn) {
   return run;
 }
 
-/** Memindahkan tanpa pernah menimpa berkas yang sudah ada. */
-async function moveInto(file, dir) {
-  const { name, ext } = path.parse(file);
-  if (path.resolve(path.dirname(file)) === path.resolve(dir)) return file;
-  for (let n = 0; ; n++) {
-    const target = path.join(dir, `${name}${n ? ` (${n})` : ""}${ext}`);
-    try {
-      await copyFile(file, target, constants.COPYFILE_EXCL);
-    } catch (e) {
-      if (e.code === "EEXIST") continue;
-      throw e;
-    }
-    await unlink(file);
-    return target;
-  }
+function checkDownload({ outputDir, reply, allReplies }) {
+  if (outputDir && !path.isAbsolute(outputDir)) throw new Error("output_dir must be an absolute path.");
+  if (reply && allReplies) throw new Error("Set reply or all_replies, not both.");
 }
 
 const describe = (i) =>

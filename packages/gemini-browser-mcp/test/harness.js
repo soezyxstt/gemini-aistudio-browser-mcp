@@ -1,5 +1,7 @@
 // Klien MCP asli -> server -> WebSocket asli -> background.js -> content.js -> DOM Gemini tiruan.
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,6 +13,10 @@ import { Bridge } from "../src/bridge.js";
 import { EXTENSION_ID } from "../src/extension-id.js";
 import { createServer } from "../src/server.js";
 
+
+// Catatan unduhan latar belakang tidak boleh masuk ke folder pengguna.
+process.env.GEMINI_MCP_STATE_DIR = mkdtempSync(path.join(tmpdir(), "gemini-state-"));
+process.on("exit", () => rmSync(process.env.GEMINI_MCP_STATE_DIR, { recursive: true, force: true }));
 
 const src = (f) => readFileSync(new URL(`../extension/${f}`, import.meta.url), "utf8");
 const MANIFEST = JSON.parse(src("manifest.json"));
@@ -42,7 +48,7 @@ b = 2
 </code></pre></code-block>
 <table><tr><th>x</th><th>y</th></tr><tr><td>1</td><td>2</td></tr></table><p>Rumus <span class="math-inline" data-math="E=mc^2">zz</span></p>`;
 
-function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, idOnDraft = false, onlyTab = false, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1, oldReplies, apiFails = false } = {}) {
+function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, idOnDraft = false, onlyTab = false, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1, oldReplies, apiFails = false, extVersion = MANIFEST.version } = {}) {
   const dom = new JSDOM(
     `<a href="/app">New chat</a><conversations-list></conversations-list><a class="mavatar-footer-left" aria-label="Akun: Uji (${/\/u\/1\//.test(url) ? "dua" : "uji"}@example.com)"></a><temp-chat-button><button></button></temp-chat-button><div id="temp"></div><div id="log"></div><div id="mode"></div><input-area-v2><div id="files"></div><div id="tool"></div><input-companion></input-companion><div class="simplified-input-menu-container"><button aria-expanded="false">+</button></div><rich-textarea><div contenteditable="true"></div></rich-textarea>
      <button data-test-id="bard-mode-menu-button">Neon High</button>
@@ -389,7 +395,7 @@ if (artifacts) addArtifacts(r);
   };
   background.importScripts = (f) => vm.runInContext(src(f), background);
   vm.runInNewContext(src("background.js"), background);
-  window.chrome = { runtime: { id: "x", onMessage: event(), getManifest: () => MANIFEST, sendMessage: (msg) => new Promise((done) => onMessage.fire(msg, { tab: { id: tabId } }, done)), connect({ name }) {
+  window.chrome = { runtime: { id: "x", onMessage: event(), getManifest: () => ({ ...MANIFEST, version: extVersion }), sendMessage: (msg) => new Promise((done) => onMessage.fire(msg, { tab: { id: tabId } }, done)), connect({ name }) {
     const toBg = event(), toPage = event();
     onConnect.fire({ name, sender: { url, tab: { id: tabId } }, onMessage: toBg, onDisconnect: event(),
       postMessage: (m) => queueMicrotask(() => toPage.fire(m)) });

@@ -9,7 +9,6 @@ import (
 // Saved is one downloaded result, or the reason why it could not be saved.
 type Saved struct {
 	Kind, Path, Err, Warning string
-	Where                    string // place in the chat, if known
 }
 
 func AllFailed(saved []Saved) bool {
@@ -27,9 +26,6 @@ func ListSaved(saved []Saved) string {
 		line := s.Kind + ": " + s.Path
 		if s.Err != "" {
 			line = s.Kind + ": FAILED - " + s.Err
-		}
-		if s.Where != "" {
-			line += " | " + s.Where
 		}
 		if s.Warning != "" {
 			line += "\nWARNING: " + s.Warning + ". Wait a moment, then call aistudio_download on the same tab; do not generate again"

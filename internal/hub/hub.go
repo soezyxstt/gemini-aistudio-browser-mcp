@@ -35,6 +35,8 @@ type Config struct {
 	AppURL   *url.URL
 	Accounts []int         // account numbers to try when looking for an email
 	Connect  time.Duration // how long a tab may take to connect
+	// Mismatch explains what to do when the extension has another version. Optional.
+	Mismatch func(extension string) string
 }
 
 // Hub manages the tabs of one server. Its methods run on the js loop.
@@ -304,6 +306,9 @@ func (h *Hub[T]) VersionNote() string {
 	js.Quiet(func() { v = js.String(h.MainChannel().Call("version", nil)) })
 	if v == h.Version {
 		return ""
+	}
+	if h.Mismatch != nil {
+		return h.Mismatch(v)
 	}
 	return fmt.Sprintf("Extension version %s, server version %s. Reload the extension in chrome://extensions, then reload the tab of %s.", v, h.Version, h.Product)
 }

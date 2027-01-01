@@ -66,7 +66,7 @@ test("berjalan sebagai proses stdio", async (t) => {
   t.after(() => client.close());
   await client.connect(new StdioClientTransport(COMMAND));
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 17);
+  assert.equal(tools.length, 18);
   // Skema untuk versi Go dibuat dari versi Node; jalankan scripts/tool-schemas.mjs bila berbeda.
   assert.deepEqual({ instructions: client.getInstructions(), tools }, TOOLS);
 });

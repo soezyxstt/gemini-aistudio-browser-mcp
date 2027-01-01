@@ -41,6 +41,7 @@ type Gemini struct {
 	busy  bool
 	lit   bool // the tab is being shown on purpose
 	fresh bool // the first prompt of a new chat was sent and its ID is not known yet
+	job   *job // the background download that runs in this tab
 }
 
 func newGemini(c *bridge.Channel, access *hub.Access, timing Timing, showTabs bool) *Gemini {
@@ -52,6 +53,9 @@ func newGemini(c *bridge.Channel, access *hub.Access, timing Timing, showTabs bo
 var visible, downloads js.Queue
 
 func (g *Gemini) exclusive(fn func()) {
+	if g.job != nil {
+		js.Fail(`This Gemini tab is busy with download job %[1]s. Check it with gemini_download {"job": "%[1]s"}, end it with gemini_stop, or use another "tab".`, g.job.id)
+	}
 	if g.busy {
 		js.Fail(`This Gemini tab is still busy with another command. Wait, or use another "tab" for parallel chats.`)
 	}
@@ -127,14 +131,33 @@ func (g *Gemini) loading() (s js.V) {
 
 // ---- chats and permission ----
 
-// authorize records a chat of this session and asks permission for any other chat.
-func (g *Gemini) authorize() {
+// authorize records a chat of this session and asks permission for any other chat. It
+// returns the ID of the chat.
+func (g *Gemini) authorize() string {
 	id := g.Status().S("conversationId")
 	if id == "" {
-		return
+		return ""
 	}
 	g.claim(id)
 	g.access.RequireChat(g.bridge, id)
+	return id
+}
+
+// sameChat makes sure that the tab still shows the chat that permission was given for,
+// because the user can move to another one at any time.
+func (g *Gemini) sameChat(id string) string {
+	now := g.Status().S("conversationId")
+	if now == id {
+		return id
+	}
+	if id == "" {
+		g.claim(now)
+		if g.access.IsAllowed(now) {
+			return now
+		}
+	}
+	js.Fail("The tab now shows another chat. Open the chat again with gemini_open_chat, then retry.")
+	return ""
 }
 
 func (g *Gemini) claim(id string) {
@@ -153,45 +176,51 @@ func (g *Gemini) openChat(ref string) string {
 		js.Fail("Chat ID not recognized.")
 	}
 	id := m[1]
-	g.shown(func() {
-		g.claim(g.Status().S("conversationId"))
-		g.access.RequireChat(g.bridge, id)
-		g.requireCleanComposer()
-		g.fresh = false
-		g.call("openChat", js.P{"id": id})
-		g.untilOK(25*time.Second, "The chat did not open. It may have been deleted or belong to another account.", func() bool {
-			s := g.loading()
-			return s.S("conversationId") == id && s.N("responseCount") > 0 && s.T("editorReady")
-		})
-	})
+	g.shown(func() { g.showChat(id) })
 	return id
 }
 
-func (g *Gemini) messages() (all []js.V, whole bool) {
+func (g *Gemini) showChat(id string) {
+	g.claim(g.Status().S("conversationId"))
+	g.access.RequireChat(g.bridge, id)
+	g.requireCleanComposer()
+	g.fresh = false
+	g.call("openChat", js.P{"id": id})
+	g.untilOK(25*time.Second, "The chat did not open. It may have been deleted or belong to another account.", func() bool {
+		s := g.loading()
+		return s.S("conversationId") == id && s.N("responseCount") > 0 && s.T("editorReady")
+	})
+}
+
+func (g *Gemini) messages() (c chat) {
 	g.shown(func() {
-		g.authorize()
-		whole = g.loadAll()
-		all = g.call("messages", nil).List()
-		n := 0
-		for _, m := range all {
-			if m.S("role") != "gemini" {
-				continue
+		id := g.authorize()
+		c.whole = g.loadAll()
+		c.messages = g.call("messages", nil).List()
+		g.sameChat(id)
+		replies := 0
+		for i, m := range c.messages {
+			if !c.whole {
+				break
 			}
-			n++
-			var notes, media []string
-			if whole {
-				notes = append(notes, fmt.Sprintf("reply %d", n))
+			m.Obj().Set("turn", float64(i+1))
+			if m.S("role") == "gemini" {
+				replies++
+				m.Obj().Set("reply", float64(replies))
 			}
-			for i, kind := range m.Get("media").Strings() {
-				media = append(media, fmt.Sprintf("%d %s", i+1, kind))
+		}
+		c.url = "https://gemini.google.com/app"
+		if id != "" {
+			c.url += "/" + id
+			if titles := g.call("chatTitles", js.P{"ids": []string{id}}).List(); len(titles) > 0 {
+				c.title = js.Trim(squeeze(titles[0].S("title")))
 			}
-			if len(media) > 0 {
-				notes = append(notes, "media: "+strings.Join(media, ", "))
-			}
-			m.Obj().Set("note", strings.Join(notes, " | "))
+		}
+		if c.title == "" {
+			c.title = "Gemini chat"
 		}
 	})
-	return all, whole
+	return c
 }
 
 // loadAll loads older messages until no more appear. It returns false when time runs out.
@@ -253,10 +282,14 @@ func (g *Gemini) Ready() {
 }
 
 // stop does not take the lock: it must be able to stop a gemini_ask that is waiting.
-func (g *Gemini) stop() bool {
+func (g *Gemini) stop() string {
+	if g.job != nil {
+		g.job.stop = true
+		return "stopping download job " + g.job.id + " after the current file"
+	}
 	g.authorize()
 	if !g.Status().T("generating") {
-		return false
+		return "Nothing is running."
 	}
 	g.untilOK(10*time.Second, "Gemini has not stopped yet. Check its tab.", func() bool {
 		// Deep Research shows a confirmation dialog; the next call presses it.
@@ -264,7 +297,7 @@ func (g *Gemini) stop() bool {
 		js.Sleep(g.step)
 		return !g.Status().T("generating")
 	})
-	return true
+	return "stopped"
 }
 
 func (g *Gemini) temporary() {

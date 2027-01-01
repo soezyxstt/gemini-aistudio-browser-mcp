@@ -200,7 +200,15 @@ func MoveInto(file, dir string) string {
 	if dir == "" || filepath.Clean(filepath.Dir(file)) == filepath.Clean(dir) {
 		return file
 	}
-	name, ext := splitName(file)
+	return MoveAs(file, dir, filepath.Base(file))
+}
+
+// MoveAs moves a file under a new name and never overwrites an existing one.
+func MoveAs(file, dir, as string) string {
+	if filepath.Clean(file) == filepath.Join(dir, as) {
+		return file
+	}
+	name, ext := splitName(as)
 	for n := 0; ; n++ {
 		suffix := ""
 		if n > 0 {

@@ -142,6 +142,58 @@
       .sort((a, b) => (a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1));
   }
 
+  // ---- nama berkas yang tertulis di dekat hasil ----
+  const NAMES = {
+    image: "png|jpe?g|webp|gif|svg|bmp|tiff?|avif|heic",
+    video: "mp4|webm|mov|m4v|gif",
+    audio: "mp3|wav|m4a|ogg|flac|aac",
+    canvas: "md|html?|pdf|docx?|txt|csv|json|py|[jt]sx?|css|java|c|cpp|cs|go|rs|sh|sql|xlsx?|pptx?",
+  };
+
+  /** Nama berkas dalam sepotong teks. Null di dalam hasil berarti namanya tidak jelas batasnya. */
+  function fileNames(text, emphasized, kind) {
+    const all = text.trim();
+    if (emphasized && new RegExp(`^[^\\\\/:*?"<>|]{1,100}\\.(${NAMES[kind]})$`, "i").test(all) && !/\.\w+\s/.test(all)) return [all];
+    const token = new RegExp(`[^\\s\\\\/:*?"<>|()\\[\\]{},;'\`“”‘’]+\\.(${NAMES[kind]})(?!\\w|\\.\\w)`, "gi");
+    return [...text.matchAll(token)].filter((m) => !/[\\/]/.test(text[m.index - 1] ?? "")).map((m) => {
+      const stem = m[0].replace(/\.\w+$/, "");
+      // "Tabel 5.png": nama berkasnya bisa saja "5" atau "Tabel 5", jadi tidak dipakai.
+      const clear = !/[\p{L}\p{N}]\s$/u.test(text.slice(0, m.index)) || /[_-]/.test(stem) || (/\d/.test(stem) && /\p{L}/u.test(stem));
+      return clear ? m[0] : null;
+    });
+  }
+
+  /**
+   * Nama berkas untuk tiap hasil, atau null. Hanya dipakai bila polanya jelas: setiap hasil
+   * sejenis punya tepat satu nama, semuanya di atas atau semuanya di bawah hasilnya.
+   */
+  function captions(root, found) {
+    if (!found.length) return [];
+    const gaps = Array.from({ length: found.length + 1 }, () => []); // teks sebelum hasil ke-i
+    const own = found.map(({ el }) => [...el.querySelectorAll("img[alt]")].map((e) => ({ text: e.alt })));
+    const walker = document.createTreeWalker(root, 4); // hanya teks
+    for (let n, i = 0; (n = walker.nextNode());) {
+      if (!n.data.trim() || n.parentElement.closest(`${SEL.thoughts}, button, script, style, mat-icon`)) continue;
+      while (i < found.length && (found[i].el.compareDocumentPosition(n) & 20) === 4) i++;
+      const part = { text: n.data, emphasized: !!n.parentElement.closest("b, strong, code, em, i, a, figcaption, h1, h2, h3, h4, h5, h6") };
+      (i < found.length && found[i].el.contains(n) ? own[i] : gaps[i]).push(part);
+    }
+    const only = (parts, kind) => {
+      const names = new Map(parts.flatMap((p) => fileNames(p.text, p.emphasized, kind)).map((n) => [n?.toLowerCase(), n]));
+      return names.size === 1 ? [...names.values()][0] : null;
+    };
+    const above = found.map((a, i) => only(gaps[i], a.kind));
+    const below = found.map((a, i) => only(gaps[i + 1], a.kind));
+    const usable = (names, kind) => found.every((a, i) => a.kind !== kind || names[i]);
+    return found.map((a, i) => {
+      const inside = only(own[i], a.kind);
+      if (inside) return inside;
+      const [up, down] = [usable(above, a.kind), usable(below, a.kind)];
+      if (up && down) return above[i].toLowerCase() === below[i].toLowerCase() ? above[i] : null;
+      return up ? above[i] : down ? below[i] : null;
+    });
+  }
+
   const lastResponse = () => {
     const last = [...document.querySelectorAll(SEL.response)].at(-1);
     return last && last !== previous ? last : null;
@@ -380,7 +432,8 @@
     messages() {
       return [...document.querySelectorAll(`${SEL.userQuery}, ${SEL.response}`)].map((el) => {
         if (el.matches(SEL.response)) {
-          return { role: "gemini", text: responseText(el), media: artifacts(el).map((a) => a.kind) };
+          const found = artifacts(el);
+          return { role: "gemini", text: responseText(el), media: found.map((a) => a.kind), captions: captions(el, found) };
         }
         const q = ($(SEL.userText, el) ?? el).cloneNode(true);
         for (const l of q.querySelectorAll(SEL.userLabel)) l.remove();
