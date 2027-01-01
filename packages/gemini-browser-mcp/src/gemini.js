@@ -17,7 +17,7 @@ export class Gemini {
   #lit = false; // tab sedang sengaja ditampilkan
   #fresh = false; // prompt pertama sudah dikirim di chat baru, ID-nya belum terbaca
 
-  constructor(bridge, access, { pollMs = 700, downloadStartMs = 30_000, confirmMs = 10_000, readyMs = 12_000, peekMs = 15_000, showTabs = true } = {}) {
+  constructor(bridge, access, { pollMs = 700, downloadStartMs = 60_000, confirmMs = 10_000, readyMs = 12_000, peekMs = 15_000, showTabs = true } = {}) {
     this.showTabs = showTabs;
     this.peekMs = peekMs;
     this.readyMs = readyMs;
@@ -137,9 +137,39 @@ export class Gemini {
   messages(limit) {
     return this.#shown(async () => {
       await this.#authorize();
+      const whole = await this.#loadAll();
       const all = await this.#call("messages");
-      return { total: all.length, messages: all.slice(-limit) };
+      let n = 0;
+      for (const m of all) {
+        if (m.role !== "gemini") continue;
+        n++;
+        const notes = whole ? [`reply ${n}`] : [];
+        if (m.media?.length) notes.push(`media: ${m.media.map((kind, i) => `${i + 1} ${kind}`).join(", ")}`);
+        m.note = notes.join(" | ");
+      }
+      return { total: all.length, whole, messages: all.slice(-limit) };
     });
+  }
+
+  /** Memuat pesan lama sampai tidak bertambah lagi. Hasilnya false bila waktunya habis. */
+  async #loadAll() {
+    const end = Date.now() + 60 * this.pollMs;
+    let last = null;
+    let since = Date.now();
+    for (;;) {
+      const s = await this.#call("older").catch((e) => {
+        if (!/Unknown command/.test(e.message)) throw e;
+        throw new Error("The browser extension is older than this server. Reload it in chrome://extensions, then reload the Gemini tab.");
+      });
+      if (!s.scrolls) return true;
+      const now = `${s.count}/${s.media}`;
+      if (now !== last) {
+        last = now;
+        since = Date.now();
+      } else if (Date.now() - since >= 7 * this.pollMs) return true;
+      if (Date.now() >= end) return false;
+      await sleep(this.pollMs);
+    }
   }
 
   /** Menutup tab ini, hanya bila tidak ada pekerjaan, draf, atau chat pengguna di dalamnya. */
@@ -677,11 +707,31 @@ export class Gemini {
     }
   }
 
-  /** Mengunduh hasil dari jawaban terakhir. Kegagalan satu berkas tidak membatalkan yang lain. */
-  download({ kinds = [], format, outputDir, waitMs = 0, onProgress } = {}) {
+  /** Hasil yang diminta. final berarti menunggu lebih lama tidak akan menambah apa pun. */
+  async #targets({ kinds, reply, allReplies, position }) {
+    let replies = [{ media: await this.#call("artifacts") }];
+    let final = false;
+    if (reply || allReplies) {
+      replies = (await this.#call("messages")).filter((m) => m.role === "gemini").map((m, i) => ({ reply: i + 1, media: m.media }));
+      if (reply > replies.length) throw new Error(`Reply ${reply} does not exist; this chat has ${replies.length}.`);
+      final = reply < replies.length;
+      if (reply) replies = [replies[reply - 1]];
+    }
+    const targets = replies.flatMap((r) => r.media.map((kind, index) => ({ kind, index, reply: r.reply })))
+      .filter((t) => (!kinds.length || kinds.includes(t.kind)) && (!position || t.index === position - 1));
+    return { targets, final };
+  }
+
+  /** Mengunduh hasil, bawaannya dari jawaban terakhir. Kegagalan satu berkas tidak membatalkan yang lain. */
+  download({ kinds = [], reply, allReplies = false, position, format, outputDir, waitMs = 0, onProgress } = {}) {
     return this.#exclusive(async () => {
       if (outputDir && !path.isAbsolute(outputDir)) throw new Error("output_dir must be an absolute path.");
+      if (reply && allReplies) throw new Error("Set reply or all_replies, not both.");
       await this.#authorize();
+      // Nomor jawaban dihitung dari atas, jadi hanya benar bila seluruh chat sudah termuat.
+      if ((reply || allReplies) && !(await this.#awake(() => this.#loadAll()))) {
+        throw new Error("The chat is too long to load completely, so its replies cannot be numbered. Nothing was downloaded.");
+      }
       // Video dan musik bisa muncul lama setelah teks jawaban selesai.
       const end = Date.now() + waitMs;
       let targets;
@@ -691,23 +741,25 @@ export class Gemini {
           await this.#awake(() => sleep(this.pollMs));
           peeked = Date.now();
         }
-        const all = await this.#call("artifacts");
-        targets = all.map((kind, index) => ({ kind, index })).filter((a) => !kinds.length || kinds.includes(a.kind));
-        if (targets.length || Date.now() >= end) break;
+        const now = await this.#targets({ kinds, reply, allReplies, position });
+        targets = now.targets;
+        if (targets.length || now.final || Date.now() >= end) break;
         await onProgress?.("Waiting for a result from Gemini");
         await sleep(this.pollMs);
       }
       if (!targets.length) {
-        throw new Error(`No ${kinds.join("/") || "file"} to download in the last response yet.`);
+        const where = reply ? `reply ${reply}` : allReplies ? "this chat" : "the last response";
+        throw new Error(`No ${kinds.join("/") || "file"} to download ${position ? `at position ${position} ` : ""}in ${where} yet.`);
       }
       if (outputDir) await mkdir(outputDir, { recursive: true });
       const results = [];
       for (const t of targets) {
+        const at = { kind: t.kind, where: `${t.reply ? `reply ${t.reply}` : "latest reply"}, position ${t.index + 1}` };
         try {
           const file = await oneAtATime(() => this.#awake(() => this.#downloadOne(t, format, onProgress)));
-          results.push({ kind: t.kind, path: outputDir ? await moveInto(file, outputDir) : file });
+          results.push({ ...at, path: outputDir ? await moveInto(file, outputDir) : file });
         } catch (e) {
-          results.push({ kind: t.kind, error: e.message });
+          results.push({ ...at, error: e.message });
         } finally {
           await this.#call("menuClose").catch(() => {});
         }
@@ -716,16 +768,16 @@ export class Gemini {
     });
   }
 
-  async #downloadOne({ kind, index }, format, onProgress) {
+  async #downloadOne({ kind, index, reply }, format, onProgress) {
     // The browser stamps downloads with its own clock, which can run some milliseconds behind.
     const since = new Date(Date.now() - 250).toISOString();
-    let viaMenu = kind === "video" && (await this.#call("downloadMenu"));
-    let start = viaMenu ? { action: "clicked" } : await this.#call("downloadStart", { index });
+    let viaMenu = kind === "video" && (await this.#call("downloadMenu", { reply }));
+    let start = viaMenu ? { action: "clicked" } : await this.#call("downloadStart", { reply, index });
     if (start.action === "opened") {
       start = await this.#until(
         async () => {
           await sleep(this.pollMs);
-          const s = await this.#call("downloadStart", { index });
+          const s = await this.#call("downloadStart", { reply, index });
           return s.action !== "opened" && s;
         },
         10_000,
@@ -749,7 +801,7 @@ export class Gemini {
             if (viaMenu && Date.now() >= fallbackAt) {
               viaMenu = false;
               await this.#call("menuClose").catch(() => {});
-              const next = await this.#call("downloadStart", { index });
+              const next = await this.#call("downloadStart", { reply, index });
               if (next.action === "url") return this.#call("downloadUrl", { url: next.url });
             }
             return null;
@@ -759,7 +811,7 @@ export class Gemini {
         ).catch(async (e) => {
           if (e.message !== "x") throw e;
           const seen = await this.#call("downloadSeen", { since }).catch(() => []);
-          const near = await this.#call("downloadButtons", { index }).catch(() => []);
+          const near = await this.#call("downloadButtons", { reply, index }).catch(() => []);
           throw new Error(
             `The ${kind} download did not start.${options.length ? ` Menu options: ${options.join(", ")}.` : ""}` +
               " Check whether Chrome is asking for permission to download multiple files." +

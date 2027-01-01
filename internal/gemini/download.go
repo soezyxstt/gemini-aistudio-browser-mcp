@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -13,13 +14,69 @@ import (
 type target struct {
 	kind  string
 	index int
+	reply int // counted from the start of the chat; 0 is the latest reply
 }
 
-// download saves the results of the last reply. One failed file does not stop the others.
-func (g *Gemini) download(kinds []string, format, outputDir string, wait time.Duration, progress mcp.Progress) (saved []hub.Saved) {
+func (t target) at() js.P {
+	p := js.P{"index": t.index}
+	if t.reply > 0 {
+		p["reply"] = t.reply
+	}
+	return p
+}
+
+// selection says which results to download. The zero value means all of the latest reply.
+type selection struct {
+	kinds           []string
+	reply, position int // counted from 1; 0 is not set
+	allReplies      bool
+}
+
+// targets finds the selected results. final means that waiting longer will not add any.
+func (g *Gemini) targets(what selection) (found []target, final bool) {
+	add := func(reply int, media []string) {
+		for i, kind := range media {
+			if (len(what.kinds) == 0 || slices.Contains(what.kinds, kind)) && (what.position == 0 || what.position == i+1) {
+				found = append(found, target{kind, i, reply})
+			}
+		}
+	}
+	if what.reply == 0 && !what.allReplies {
+		add(0, g.call("artifacts", nil).Strings())
+		return found, false
+	}
+	n := 0
+	for _, m := range g.call("messages", nil).List() {
+		if m.S("role") != "gemini" {
+			continue
+		}
+		n++
+		if what.allReplies || what.reply == n {
+			add(n, m.Get("media").Strings())
+		}
+	}
+	if what.reply > n {
+		js.Fail("Reply %d does not exist; this chat has %d.", what.reply, n)
+	}
+	return found, what.reply > 0 && what.reply < n
+}
+
+// download saves the selected results. One failed file does not stop the others.
+func (g *Gemini) download(what selection, format, outputDir string, wait time.Duration, progress mcp.Progress) (saved []hub.Saved) {
 	g.exclusive(func() {
 		hub.RequireAbsolute(outputDir)
+		if what.reply > 0 && what.allReplies {
+			js.Fail("Set reply or all_replies, not both.")
+		}
 		g.authorize()
+		// Replies are counted from the top, which is only right once the whole chat is loaded.
+		if what.reply > 0 || what.allReplies {
+			whole := false
+			g.awake(func() { whole = g.loadAll() })
+			if !whole {
+				js.Fail("The chat is too long to load completely, so its replies cannot be numbered. Nothing was downloaded.")
+			}
+		}
 		// Videos and music can appear long after the text of the reply is done.
 		end := time.Now().Add(wait)
 		var targets []target
@@ -29,27 +86,36 @@ func (g *Gemini) download(kinds []string, format, outputDir string, wait time.Du
 				g.awake(func() { js.Sleep(g.timing.Poll) })
 				peeked = time.Now()
 			}
-			for i, kind := range g.call("artifacts", nil).Strings() {
-				if len(kinds) == 0 || slices.Contains(kinds, kind) {
-					targets = append(targets, target{kind, i})
-				}
-			}
-			if len(targets) > 0 || !time.Now().Before(end) {
+			var final bool
+			targets, final = g.targets(what)
+			if len(targets) > 0 || final || !time.Now().Before(end) {
 				break
 			}
 			progress("Waiting for a result from Gemini")
 			js.Sleep(g.timing.Poll)
 		}
 		if len(targets) == 0 {
-			what := strings.Join(kinds, "/")
-			if what == "" {
-				what = "file"
+			kinds, position, where := strings.Join(what.kinds, "/"), "", "the last response"
+			if kinds == "" {
+				kinds = "file"
 			}
-			js.Fail("No %s to download in the last response yet.", what)
+			if what.position > 0 {
+				position = fmt.Sprintf("at position %d ", what.position)
+			}
+			if what.reply > 0 {
+				where = fmt.Sprintf("reply %d", what.reply)
+			} else if what.allReplies {
+				where = "this chat"
+			}
+			js.Fail("No %s to download %sin %s yet.", kinds, position, where)
 		}
 		hub.OutputDir(outputDir)
 		for _, t := range targets {
-			s := hub.Saved{Kind: t.kind}
+			where := "latest reply"
+			if t.reply > 0 {
+				where = fmt.Sprintf("reply %d", t.reply)
+			}
+			s := hub.Saved{Kind: t.kind, Where: fmt.Sprintf("%s, position %d", where, t.index+1)}
 			if err := js.Try(func() {
 				downloads.Run(func() {
 					g.awake(func() { s.Path = g.downloadOne(t, format, progress) })
@@ -67,8 +133,8 @@ func (g *Gemini) download(kinds []string, format, outputDir string, wait time.Du
 
 func (g *Gemini) downloadOne(t target, format string, progress mcp.Progress) string {
 	since := hub.Since()
-	at := js.P{"index": t.index}
-	viaMenu := t.kind == "video" && g.call("downloadMenu", nil).Truthy()
+	at := t.at()
+	viaMenu := t.kind == "video" && g.call("downloadMenu", at).Truthy()
 	start := js.V{X: js.NewObj("action", "clicked")}
 	if !viaMenu {
 		start = g.call("downloadStart", at)
@@ -138,7 +204,7 @@ func (g *Gemini) downloadOne(t target, format string, progress mcp.Progress) str
 func (g *Gemini) downloadMissed(t target, since string, options []string) {
 	var seen, near []string
 	js.Quiet(func() { seen = g.call("downloadSeen", js.P{"since": since}).Strings() })
-	js.Quiet(func() { near = g.call("downloadButtons", js.P{"index": t.index}).Strings() })
+	js.Quiet(func() { near = g.call("downloadButtons", t.at()).Strings() })
 	menu := ""
 	if len(options) > 0 {
 		menu = " Menu options: " + strings.Join(options, ", ") + "."

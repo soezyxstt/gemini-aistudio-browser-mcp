@@ -18,7 +18,7 @@ test("chat buatan sesi bisa dibuka lagi tanpa izin", async (t) => {
   const list = JSON.parse((await c.call("gemini_list_chats")).text);
   assert.deepEqual(list, [{ id: "chat1x1", title: "satu" }, { id: "chat2x1", title: "dua" }]);
   assert.equal((await c.call("gemini_open_chat", { chat: "https://gemini.google.com/app/chat1x1" })).text, "opened: chat1x1");
-  assert.match((await c.call("gemini_read_chat")).text, /\[user\]\nlama\n\n\[gemini\]\nisi chat1x1/);
+  assert.match((await c.call("gemini_read_chat")).text, /\[user\]\nlama\n\n\[gemini\] reply 1\nisi chat1x1/);
   assert.equal(asked, 0);
 });
 

@@ -42,7 +42,7 @@ b = 2
 </code></pre></code-block>
 <table><tr><th>x</th><th>y</th></tr><tr><td>1</td><td>2</td></tr></table><p>Rumus <span class="math-inline" data-math="E=mc^2">zz</span></p>`;
 
-function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, idOnDraft = false, onlyTab = false, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1 } = {}) {
+function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artifacts = "", saveFile, forgetsDownloads = false, waiting = "", oldChats = {}, idOnDraft = false, onlyTab = false, onOpenTab, trusted = true, approvals, hidden = false, blobUrl = "blob:https://gemini.google.com/x", tabId = 1, oldReplies, apiFails = false } = {}) {
   const dom = new JSDOM(
     `<a href="/app">New chat</a><conversations-list></conversations-list><a class="mavatar-footer-left" aria-label="Akun: Uji (${/\/u\/1\//.test(url) ? "dua" : "uji"}@example.com)"></a><temp-chat-button><button></button></temp-chat-button><div id="temp"></div><div id="log"></div><div id="mode"></div><input-area-v2><div id="files"></div><div id="tool"></div><input-companion></input-companion><div class="simplified-input-menu-container"><button aria-expanded="false">+</button></div><rich-textarea><div contenteditable="true"></div></rich-textarea>
      <button data-test-id="bard-mode-menu-button">Neon High</button>
@@ -94,6 +94,18 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
     return true;
   };
 
+  // Seperti browser asli: klik skrip kedua dan seterusnya ditahan sampai pengguna menjawab.
+  let scripted = 0;
+  const pageDownload = (name) => {
+    const a = document.createElement("a");
+    a.href = `blob:https://gemini.google.com/${++blobNo}`;
+    a.download = name;
+    a.onclick = (e) => { e.preventDefault(); if (++scripted === 1) startDownload(name, a.href); };
+    a.click();
+    window.URL.revokeObjectURL(a.href);
+  };
+  let blobNo = 0;
+
   const files = [];
   ed.addEventListener("paste", (e) => {
     if (rejectFiles) return;
@@ -119,8 +131,8 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
     return d.id;
   }
   // Struktur disalin dari halaman asli untuk gambar dan Canvas; video dan musik adalah perkiraan.
-  function addArtifacts(r) {
-    r.insertAdjacentHTML("beforeend", artifacts);
+  function addArtifacts(r, html = artifacts) {
+    r.insertAdjacentHTML("beforeend", html);
     const clicked = [];
     r.clicked = clicked;
     const overlay = (html, onPick) => {
@@ -135,7 +147,7 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
       `<button role="menuitem" ${attr}><mat-icon fonticon="${icon}"></mat-icon><span>${l}</span></button>`;
     for (const b of r.querySelectorAll("[data-menu]")) b.onclick = () => ({
       image: () => overlay(entry("Download", "download") + entry("Copy", "content_copy") + entry("Animate", "play_arrow"),
-        (l) => l === "Download" && setTimeout(startDownload, 60, "gambar.png")),
+        (l) => l === "Download" && setTimeout(pageDownload, 60, b.dataset.name ?? "gambar.png")),
       code: () => overlay(entry("Google Sites") + entry("Download code", "", 'data-test-id="download-code-menu-item"'),
         (l) => l === "Download code" && startDownload("app.html", "data:text/html,x")),
       doc: () => overlay(entry(".md") + entry("Drive", "drive"), (l) => l === ".md" && startDownload("riset.md")),
@@ -188,6 +200,28 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
     }; });
   };
 
+  // Chat lama yang awalnya hanya memuat jawaban terakhir; sisanya menyusul saat digulir ke atas.
+  const showOld = () => {
+    const log = $("#log");
+    log.style.overflowY = "auto";
+    Object.defineProperty(log, "scrollHeight", { value: 999, configurable: true });
+    const turn = (html, i) => {
+      const box = document.createElement("div");
+      box.innerHTML = `<user-query><div class="query-text">minta ${i + 1}</div></user-query><model-response><message-content><div class="markdown">jawab ${i + 1}</div></message-content><div class="response-footer complete"></div></model-response>`;
+      const r = box.querySelector("model-response");
+      addArtifacts(r, html);
+      return box;
+    };
+    log.replaceChildren(turn(oldReplies.at(-1), oldReplies.length - 1));
+    let left = oldReplies.length - 1, loading = false;
+    window.Element.prototype.scrollBy = () => {};
+    window.Element.prototype.scrollIntoView = function () {
+      if (!this.matches("user-query") || !left || loading) return;
+      loading = true;
+      setTimeout(() => { loading = false; left--; log.prepend(turn(oldReplies[left], left)); }, 30);
+    };
+  };
+
   let chatNo = 0;
   const addChat = (id, title) => {
     $("conversations-list").insertAdjacentHTML("afterbegin", `<a href="/app/${id}">${title}</a>`);
@@ -195,6 +229,7 @@ function browser(url, { delay = 60, sendWorks = true, rejectFiles = false, artif
       e.preventDefault();
       window.history.pushState(null, "", `/app/${id}`);
       $("#log").innerHTML = `<user-query><div class="query-text">lama</div></user-query><model-response><message-content><div class="markdown">isi ${id}</div></message-content><div class="response-footer complete"></div></model-response>`;
+      if (oldReplies) showOld();
     };
   };
   for (const [id, title] of Object.entries(oldChats)) addChat(id, title);
@@ -309,7 +344,7 @@ if (artifacts) addArtifacts(r);
   const closed = { yes: false };
   const onCreated = event(), onChanged = event();
   const store = {};
-  const onConnect = event();
+  const onConnect = event(), onMessage = event();
   const onRemoved = event();
   const background = {
     setTimeout, setInterval, clearInterval, encodeURIComponent, URL,
@@ -317,7 +352,7 @@ if (artifacts) addArtifacts(r);
       constructor(u) { super(u, { origin: `chrome-extension://${EXTENSION_ID}` }); }
     },
     chrome: {
-      runtime: { onConnect },
+      runtime: { onConnect, onMessage },
       tabs: {
         onRemoved, onActivated: event(),
         create: async (o) => {
@@ -340,7 +375,10 @@ if (artifacts) addArtifacts(r);
         onCreated, onChanged,
         search: async ({ id, startedAfter }) =>
           downloads.filter((d) => (id === undefined ? d.startTime >= startedAfter : d.id === id)),
-        download: async ({ url }) => startDownload("langsung.mp4", url),
+        download: async ({ url, filename }) => {
+          if (apiFails) throw new Error("x");
+          return startDownload(filename ?? "langsung.mp4", url);
+        },
       },
       storage: { session: {
         set: async (o) => void Object.assign(store, o),
@@ -351,12 +389,14 @@ if (artifacts) addArtifacts(r);
   };
   background.importScripts = (f) => vm.runInContext(src(f), background);
   vm.runInNewContext(src("background.js"), background);
-  window.chrome = { runtime: { id: "x", onMessage: event(), getManifest: () => MANIFEST, connect({ name }) {
+  window.chrome = { runtime: { id: "x", onMessage: event(), getManifest: () => MANIFEST, sendMessage: (msg) => new Promise((done) => onMessage.fire(msg, { tab: { id: tabId } }, done)), connect({ name }) {
     const toBg = event(), toPage = event();
     onConnect.fire({ name, sender: { url, tab: { id: tabId } }, onMessage: toBg, onDisconnect: event(),
       postMessage: (m) => queueMicrotask(() => toPage.fire(m)) });
     return { onMessage: toPage, onDisconnect: event(), postMessage: (m) => queueMicrotask(() => toBg.fire(m)) };
   } } };
+  window.URL.revokeObjectURL = () => {};
+  window.eval(src("frames.js"));
   window.eval(trusted ? src("content.js").replace("e.isTrusted", "true") : src("content.js"));
   return { front, closed, attachedNotebooks, window, ed, sent, sentOptions, tabs, files, downloads, startDownload, close: () => { onRemoved.fire(tabId); window.close(); } };
 }

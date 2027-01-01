@@ -42,9 +42,23 @@ function origin(u) {
     return "unknown";
   }
 }
+const ours = new Set(); // unduhan yang dimulai ekstensi ini
 const GOOGLE = /(^|\.)(google|googleusercontent)\.com$/;
 
+/** Menyimpan berkas yang disiapkan halaman Gemini, dengan nama pilihan Gemini. */
+async function saveFile({ url, name }) {
+  if (!url.startsWith("blob:https://gemini.google.com/")) throw new Error("File address not allowed.");
+  const filename = (name ?? "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+|[.\s]+$/g, "");
+  ours.add(await chrome.downloads.download({ url, ...(filename && { filename }) }));
+}
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg.file || !sender.tab) return;
+  saveFile(msg.file).then(() => reply({ ok: true }), () => reply({ ok: false }));
+  return true; // balasan menyusul
+});
+
 function fromGemini(d) {
+  if (ours.has(d.id)) return true;
   const url = d.finalUrl || d.url;
   if (url.startsWith("blob:https://gemini.google.com/")) return true;
   // Helium menyamarkan asal blob menjadi "null" dan mengosongkan perujuknya.

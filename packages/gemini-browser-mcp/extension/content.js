@@ -147,6 +147,23 @@
     return last && last !== previous ? last : null;
   };
 
+  /** Jawaban ke-n dari atas; tanpa nomor berarti jawaban terakhir. */
+  const responseAt = (reply) => (reply ? document.querySelectorAll(SEL.response)[reply - 1] ?? null : lastResponse());
+
+  /** Meminta frames.js menyerahkan berkas berikutnya ke ekstensi. */
+  let prepared = false; // halaman sudah menyiapkan berkas sejak perintah terakhir
+  const armDownload = () => {
+    prepared = false;
+    document.dispatchEvent(new Event("mcp-download"));
+  };
+  document.addEventListener("mcp-file", async (e) => {
+    prepared = true;
+    const file = JSON.parse(e.detail);
+    const r = await chrome.runtime.sendMessage({ file }).catch(() => null);
+    // Bila ekstensi gagal, biarkan halaman mengunduh dengan caranya sendiri.
+    if (!r?.ok) document.dispatchEvent(new CustomEvent("mcp-file-failed", { detail: file.url }));
+  });
+
   // Nama ikon tidak ikut diterjemahkan, jadi lebih tahan beda bahasa daripada label.
   function isDownload(el) {
     const icon = $("mat-icon", el);
@@ -362,11 +379,28 @@
     },
     messages() {
       return [...document.querySelectorAll(`${SEL.userQuery}, ${SEL.response}`)].map((el) => {
-        if (el.matches(SEL.response)) return { role: "gemini", text: responseText(el) };
+        if (el.matches(SEL.response)) {
+          return { role: "gemini", text: responseText(el), media: artifacts(el).map((a) => a.kind) };
+        }
         const q = ($(SEL.userText, el) ?? el).cloneNode(true);
         for (const l of q.querySelectorAll(SEL.userLabel)) l.remove();
         return { role: "user", text: q.textContent.trim() };
       });
+    },
+    /** Menggulir ke pesan paling atas; Gemini lalu memuat pesan yang lebih lama. */
+    older() {
+      const turns = [...document.querySelectorAll(`${SEL.userQuery}, ${SEL.response}`)];
+      const scrolls = (e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY);
+      let box = turns[0]?.parentElement;
+      while (box && !scrolls(box)) box = box.parentElement;
+      if (box) {
+        // Posisi yang sama tidak memicu pemuatan, jadi bergeser sedikit lalu kembali.
+        const before = box.scrollTop;
+        turns[0].scrollIntoView({ block: "start", behavior: "instant" });
+        if (box.scrollTop === before) box.scrollBy({ top: 200, behavior: "instant" });
+      }
+      const media = turns.reduce((n, el) => n + (el.matches(SEL.response) ? artifacts(el).length : 0), 0);
+      return { count: turns.length, media, scrolls: !!box };
     },
     stop() {
       const b = $(SEL.stopConfirm) ?? $(SEL.stopButton);
@@ -536,10 +570,12 @@
       const last = lastResponse();
       return last ? artifacts(last).map((a) => a.kind) : [];
     },
-    downloadStart({ index }) {
-      const last = lastResponse();
+    downloadStart({ reply, index }) {
+      const last = responseAt(reply);
       const art = last && artifacts(last)[index];
       if (!art) throw new Error("The result to download is no longer on the page.");
+      art.el.scrollIntoView?.({ block: "center", behavior: "instant" }); // tombolnya bisa baru dibuat saat terlihat
+      armDownload();
       menuSeen = new Set(visible(SEL.overlayItem));
       inSubmenu = false;
       const scopes = [art.el];
@@ -571,23 +607,24 @@
       return { action: "clicked" };
     },
     /** Perintah "Download video" ada di menu "Show more options" di bawah jawaban. */
-    downloadMenu() {
-      const last = lastResponse();
+    downloadMenu({ reply }) {
+      const last = responseAt(reply);
       const root = last?.closest("model-response, response-container") ?? last;
       const more = root && [...root.querySelectorAll("button")].filter((b) => b.offsetParent &&
         /^more_(horiz|vert)$/.test($("mat-icon", b)?.getAttribute("fonticon") || $("mat-icon", b)?.textContent.trim() || "")).at(-1);
       if (!more || artifacts(last).filter((a) => a.kind === "video").length !== 1) return false;
       menuSeen = new Set(visible(SEL.overlayItem));
       inSubmenu = false;
+      armDownload();
       more.click();
       return true;
     },
     /** Tombol di sekitar hasil, untuk pesan kesalahan bila tampilan Gemini berubah. */
-    downloadButtons({ index }) {
-      const last = lastResponse();
+    downloadButtons({ reply, index }) {
+      const last = responseAt(reply);
       const art = last && artifacts(last)[index];
       if (!art) return [];
-      return [art.el.localName, ...[...art.el.querySelectorAll("button")].slice(0, 15).map((b) =>
+      return [`file prepared by Gemini: ${prepared ? "yes" : "no"}`, art.el.localName, ...[...art.el.querySelectorAll("button")].slice(0, 15).map((b) =>
         (b.getAttribute("aria-label") || b.textContent.trim() || $("mat-icon", b)?.getAttribute("fonticon") || "?").slice(0, 40))];
     },
     /** Memilih item unduh pada menu yang baru terbuka. Tiap item diklik paling banyak sekali. */

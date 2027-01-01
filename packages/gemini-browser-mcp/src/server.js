@@ -39,7 +39,7 @@ function progress(extra) {
 }
 
 const listFiles = (results) =>
-  results.map((r) => `${r.kind}: ${r.path ?? `FAILED - ${r.error}`}`).join("\n");
+  results.map((r) => `${r.kind}: ${r.path ?? `FAILED - ${r.error}`} | ${r.where}`).join("\n");
 
 function format(r) {
   if (r.status === "none") return text("There is no response in this chat yet.");
@@ -339,10 +339,15 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
     "gemini_download",
     {
       description:
-        "Download generated videos, music, images and Canvas files from Gemini's latest reply. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
+        "Download generated videos, music, images and Canvas files from Gemini's latest reply, or from an older one with reply or all_replies. Each line of the result ends with the reply and position of that file; match files by these, not by file name. For many files, make one call per reply to stay within your tool timeout. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
       inputSchema: {
         kinds: z.array(z.enum(["video", "audio", "canvas", "image"])).default([])
           .describe("Which results to download; empty means all"),
+        reply: z.number().int().min(1).max(10_000).optional()
+          .describe("Number of the Gemini reply, counted from the start of the chat as shown by gemini_read_chat; default is the latest reply"),
+        all_replies: z.boolean().default(false).describe("Download from every reply in the chat"),
+        position: z.number().int().min(1).max(1000).optional()
+          .describe("Only the result at this position in a reply, as shown by gemini_read_chat; 1 is the first"),
         output_dir: z.string().optional()
           .describe("Absolute folder to move the files into; default is the browser's download folder"),
         format: z.string().trim().min(1).max(20).optional()
@@ -351,9 +356,12 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
         tab: TAB,
       },
     },
-    guard(async ({ kinds, output_dir, format, wait_seconds, tab }, extra) => {
+    guard(async ({ kinds, reply, all_replies, position, output_dir, format, wait_seconds, tab }, extra) => {
       const results = await (await useTab(tab)).download({
         kinds,
+        reply,
+        allReplies: all_replies,
+        position,
         format,
         outputDir: output_dir,
         waitMs: wait_seconds * 1000,
@@ -465,14 +473,14 @@ export function createServer({ bridge, openUrl, appUrl, connectMs = 60_000, acco
   server.registerTool(
     "gemini_read_chat",
     {
-      description: "Read the messages of the open chat, not just the latest reply. Very old messages may not be loaded.",
+      description: "Read the messages of the open chat, not just the latest reply. Loads older messages first, which takes some seconds in a long chat. Each Gemini reply shows its number and the position of its images, videos and files, for gemini_download.",
       inputSchema: { last: z.number().int().min(1).max(100).default(20).describe("How many messages, newest last"), tab: TAB },
       annotations: { readOnlyHint: true },
     },
     guard(async ({ last, tab }) => {
-      const { total, messages } = await (await useTab(tab)).messages(last);
-      return text(`messages: ${messages.length} of ${total} loaded\n\n` +
-        messages.map((m) => `[${m.role}]\n${m.text}`).join("\n\n"));
+      const { total, whole, messages } = await (await useTab(tab)).messages(last);
+      return text(`messages: ${messages.length} of ${total} loaded\n${whole ? "" : "note: older messages could not all be loaded, so replies are not numbered\n"}\n` +
+        messages.map((m) => `[${m.role}]${m.note ? ` ${m.note}` : ""}\n${m.text}`).join("\n\n"));
     }),
   );
 

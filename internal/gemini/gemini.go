@@ -24,7 +24,7 @@ type Timing struct {
 
 func DefaultTiming() Timing {
 	return Timing{
-		Poll: 700 * time.Millisecond, DownloadStart: 30 * time.Second, Confirm: 10 * time.Second,
+		Poll: 700 * time.Millisecond, DownloadStart: 60 * time.Second, Confirm: 10 * time.Second,
 		Ready: 12 * time.Second, Peek: 15 * time.Second,
 	}
 }
@@ -167,12 +167,58 @@ func (g *Gemini) openChat(ref string) string {
 	return id
 }
 
-func (g *Gemini) messages() (all []js.V) {
+func (g *Gemini) messages() (all []js.V, whole bool) {
 	g.shown(func() {
 		g.authorize()
+		whole = g.loadAll()
 		all = g.call("messages", nil).List()
+		n := 0
+		for _, m := range all {
+			if m.S("role") != "gemini" {
+				continue
+			}
+			n++
+			var notes, media []string
+			if whole {
+				notes = append(notes, fmt.Sprintf("reply %d", n))
+			}
+			for i, kind := range m.Get("media").Strings() {
+				media = append(media, fmt.Sprintf("%d %s", i+1, kind))
+			}
+			if len(media) > 0 {
+				notes = append(notes, "media: "+strings.Join(media, ", "))
+			}
+			m.Obj().Set("note", strings.Join(notes, " | "))
+		}
 	})
-	return all
+	return all, whole
+}
+
+// loadAll loads older messages until no more appear. It returns false when time runs out.
+func (g *Gemini) loadAll() bool {
+	end := time.Now().Add(60 * g.timing.Poll)
+	last, since := "", time.Now()
+	for {
+		var s js.V
+		if err := js.Try(func() { s = g.call("older", nil) }); err != nil {
+			if strings.Contains(err.Error(), "Unknown command") {
+				js.Fail("The browser extension is older than this server. Reload it in chrome://extensions, then reload the Gemini tab.")
+			}
+			js.Must(err)
+		}
+		if !s.T("scrolls") {
+			return true
+		}
+		if now := fmt.Sprintf("%v/%v", s.N("count"), s.N("media")); now != last {
+			last, since = now, time.Now()
+		} else if time.Since(since) >= 7*g.timing.Poll {
+			return true
+		}
+		if !time.Now().Before(end) {
+			return false
+		}
+		js.Sleep(g.timing.Poll)
+	}
 }
 
 // Close closes this tab, only when it holds no work, draft or chat of the user.

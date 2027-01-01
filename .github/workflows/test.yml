@@ -74,4 +74,4 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-save puppeteer
-      - run: node --test test-browser/agent-window.test.mjs
+      - run: node --test --test-concurrency=1 test-browser/*.test.mjs

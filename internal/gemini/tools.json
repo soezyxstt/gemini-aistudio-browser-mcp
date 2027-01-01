@@ -258,7 +258,7 @@
   },
   {
    "name": "gemini_download",
-   "description": "Download generated videos, music, images and Canvas files from Gemini's latest reply. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
+   "description": "Download generated videos, music, images and Canvas files from Gemini's latest reply, or from an older one with reply or all_replies. Each line of the result ends with the reply and position of that file; match files by these, not by file name. For many files, make one call per reply to stay within your tool timeout. Videos and music can take minutes to appear: raise wait_seconds or call again; do not resend the prompt.",
    "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -276,6 +276,23 @@
         "image"
        ]
       }
+     },
+     "reply": {
+      "description": "Number of the Gemini reply, counted from the start of the chat as shown by gemini_read_chat; default is the latest reply",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+     },
+     "all_replies": {
+      "default": false,
+      "description": "Download from every reply in the chat",
+      "type": "boolean"
+     },
+     "position": {
+      "description": "Only the result at this position in a reply, as shown by gemini_read_chat; 1 is the first",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
      },
      "output_dir": {
       "description": "Absolute folder to move the files into; default is the browser's download folder",
@@ -507,7 +524,7 @@
   },
   {
    "name": "gemini_read_chat",
-   "description": "Read the messages of the open chat, not just the latest reply. Very old messages may not be loaded.",
+   "description": "Read the messages of the open chat, not just the latest reply. Loads older messages first, which takes some seconds in a long chat. Each Gemini reply shows its number and the position of its images, videos and files, for gemini_download.",
    "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

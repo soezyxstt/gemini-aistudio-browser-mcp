@@ -129,7 +129,14 @@ func Handlers(c hub.Config, timing Timing, showTabs bool) map[string]mcp.Handler
 		},
 
 		"gemini_download": func(a js.V, p mcp.Progress) mcp.Result {
-			saved := tab(a).download(a.Get("kinds").Strings(), a.S("format"), a.S("output_dir"), seconds(a.Get("wait_seconds")), p)
+			what := selection{kinds: a.Get("kinds").Strings(), allReplies: a.T("all_replies")}
+			if a.Has("reply") {
+				what.reply = int(a.N("reply"))
+			}
+			if a.Has("position") {
+				what.position = int(a.N("position"))
+			}
+			saved := tab(a).download(what, a.S("format"), a.S("output_dir"), seconds(a.Get("wait_seconds")), p)
 			return mcp.Result{Text: hub.ListSaved(saved), IsError: hub.AllFailed(saved)}
 		},
 
@@ -146,7 +153,7 @@ func Handlers(c hub.Config, timing Timing, showTabs bool) map[string]mcp.Handler
 			}, p)
 			var saved []hub.Saved
 			if err := js.Try(func() {
-				saved = g.download([]string{m.kind}, a.S("format"), a.S("output_dir"), max(0, time.Until(end)), p)
+				saved = g.download(selection{kinds: []string{m.kind}}, a.S("format"), a.S("output_dir"), max(0, time.Until(end)), p)
 			}); err != nil {
 				// Gemini usually explains why in its reply, for example a usage limit.
 				return mcp.Error(fmt.Sprintf("%s\nstatus: %s\nurl: %s\n\n%s", err, r.status, r.S("url"), r.S("text")))
@@ -176,9 +183,13 @@ func Handlers(c hub.Config, timing Timing, showTabs bool) map[string]mcp.Handler
 		},
 
 		"gemini_read_chat": func(a js.V, _ mcp.Progress) mcp.Result {
-			all := tab(a).messages()
+			all, whole := tab(a).messages()
 			shown, text := hub.Messages(all, int(a.N("last")))
-			return mcp.Text(fmt.Sprintf("messages: %d of %d loaded\n\n%s", shown, len(all), text))
+			note := ""
+			if !whole {
+				note = "note: older messages could not all be loaded, so replies are not numbered\n"
+			}
+			return mcp.Text(fmt.Sprintf("messages: %d of %d loaded\n%s\n%s", shown, len(all), note, text))
 		},
 	}
 }
